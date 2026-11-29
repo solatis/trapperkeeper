@@ -3,6 +3,7 @@
 //! read that memory in place.
 
 mod layout;
+mod level;
 mod list;
 mod marking;
 mod text;
@@ -11,12 +12,13 @@ mod values;
 use std::fmt;
 
 pub use layout::{AnyOffsets, Fixed, Offset, Offsets, Storage};
+pub(crate) use level::{Instructions, Level, with_level};
 pub use list::{AnySized, List, Lists, PerRecord, Scalar, Shape, SizedLists};
+use marking::ZeroByte;
 pub use marking::{
     CHUNK_ROWS, CHUNK_WORDS, Float, Marking, Present, clear_nan, present_all, present_from_bits,
-    present_from_mask,
 };
-pub(crate) use marking::{Pair, Test, pack};
+pub(crate) use marking::{Pair, Test};
 pub use text::{INLINE, Piece, Text, Texts, Unit, Units, Utf8, View, Views};
 pub(crate) use text::{TextRowPair, TextRows, with_texts};
 pub use values::{Bits, Booleans, Floats, Ints, Number, Strided};
@@ -190,6 +192,30 @@ impl<'a> Column<'a> {
             }
         }
     }
+}
+
+/// Writes the bitmap of the rows `start .. start + rows` of a byte mask into
+/// `out`: a row has a value where its byte is zero. Runs at the SIMD level of
+/// this CPU.
+///
+/// # Panics
+///
+/// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past `mask`.
+pub fn present_from_mask(mask: Strided<'_, u8>, start: usize, rows: usize, out: &mut Present) {
+    with_level!(Level::detect(), |level| present_from_mask_at(
+        level, mask, start, rows, out
+    ));
+}
+
+/// Runs `present_from_mask` at `level`.
+pub(crate) fn present_from_mask_at<I: Instructions>(
+    level: I,
+    mask: Strided<'_, u8>,
+    start: usize,
+    rows: usize,
+    out: &mut Present,
+) {
+    level.pack(mask, start, rows, out, &ZeroByte);
 }
 
 /// The row count of a column of `values` values whose marking covers

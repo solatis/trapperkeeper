@@ -16,9 +16,9 @@ use super::number::EqualsNumber;
 use super::outcome::Fault;
 use super::text::{Encoded, EqualsText, Form, texts_of};
 use crate::column::{
-    AnyOffsets, AnySized, Booleans, CHUNK_ROWS, CHUNK_WORDS, Column, Kind, List, Lists, Number,
-    NumberType, Present, Scalar, Shape, Test, TextRowPair, TextRows, Texts, pack, present_all,
-    with_float, with_int, with_number, with_texts,
+    AnyOffsets, AnySized, Booleans, CHUNK_ROWS, CHUNK_WORDS, Column, Instructions, Kind, List,
+    Lists, Number, NumberType, Present, Scalar, Shape, Test, TextRowPair, TextRows, Texts,
+    present_all, with_float, with_int, with_number, with_texts,
 };
 use crate::plan::{Constant, Literal, Operand, TextLiteral};
 
@@ -27,7 +27,8 @@ use crate::plan::{Constant, Literal, Operand, TextLiteral};
 /// the elements of `y`, and faults where `y` holds a value that cannot be
 /// searched for the needle. Fails for a needle that is a list field, because
 /// list equality does not exist.
-pub(super) fn bind_search(
+pub(super) fn bind_search<I: Instructions>(
+    level: I,
     needle: &Operand,
     haystack: usize,
     types: &[FieldType],
@@ -59,15 +60,15 @@ pub(super) fn bind_search(
         }
         (Operand::Literal(Literal::Text(text)), _, FieldType::Text) => BoundStep::Loop {
             fields,
-            chunk: substring_literal(haystack, text),
+            chunk: substring_literal(level, haystack, text),
         },
         (Operand::Field(n), Some(FieldType::Text), FieldType::Text) => BoundStep::Loop {
             fields,
-            chunk: substring_field(*n, haystack),
+            chunk: substring_field(level, *n, haystack),
         },
         (_, _, FieldType::List(shape)) => BoundStep::Search {
             fields,
-            chunk: list_search(haystack, Needle::of(needle, needle_type, shape)),
+            chunk: list_search(level, haystack, Needle::of(needle, needle_type, shape)),
         },
         // A text cannot be searched for a needle that is no text, and a
         // number or a boolean cannot be searched at all, as Python raises a
@@ -82,13 +83,17 @@ pub(super) fn bind_search(
 /// Builds the step of `None in y`, where `y` is field `haystack` and its
 /// column has type `t`: true where the list `y` holds a null element, and
 /// false where it holds none or is empty.
-pub(super) fn bind_holds_null(haystack: usize, t: FieldType) -> BoundStep {
+pub(super) fn bind_holds_null<I: Instructions>(
+    level: I,
+    haystack: usize,
+    t: FieldType,
+) -> BoundStep {
     let fields = vec![haystack];
     match t {
         FieldType::Absent => BoundStep::Constant(Constant::Unknown),
         FieldType::List(_) => BoundStep::Search {
             fields,
-            chunk: null_search(haystack),
+            chunk: null_search(level, haystack),
         },
         // `None` cannot be searched for in a text, as Python raises a type
         // error for `None in "abc"`, and a number or a boolean cannot be
@@ -136,7 +141,7 @@ fn contains_units(haystack: &[u32], needle: &[u32]) -> bool {
 
 /// Builds the loop that marks the rows of text field `f` that contain the
 /// text literal `needle`.
-fn substring_literal(f: usize, needle: &TextLiteral) -> ChunkLoop {
+fn substring_literal<I: Instructions>(level: I, f: usize, needle: &TextLiteral) -> ChunkLoop {
     // An escaped literal is a valid pattern, and a rule's text is far below
     // the size limit of a compiled pattern.
     let utf8 = Regex::new(&regex::escape(needle.utf8_str())).expect("an escaped literal compiles");
@@ -148,7 +153,7 @@ fn substring_literal(f: usize, needle: &TextLiteral) -> ChunkLoop {
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
             // Picks the layout of this batch's column, and runs the `pack`
             // that was compiled for that layout.
-            with_texts!(texts_of(cols, f), |t| pack(
+            with_texts!(texts_of(cols, f), |t| level.pack(
                 TextRows::new(t),
                 start,
                 rows,
@@ -212,7 +217,7 @@ fn decoded<'u>(bytes: &[u8], units: &'u mut Vec<u32>) -> &'u [u32] {
 
 /// Builds the loop that marks the rows where the text of field `n` occurs in
 /// the text of field `h`.
-fn substring_field(n: usize, h: usize) -> ChunkLoop {
+fn substring_field<I: Instructions>(level: I, n: usize, h: usize) -> ChunkLoop {
     Box::new(
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
             // `ContainsField` holds a `RefCell`, which is not `Sync`, so each
@@ -223,7 +228,7 @@ fn substring_field(n: usize, h: usize) -> ChunkLoop {
             // The two layouts are known only per batch, so the loop is
             // compiled for each pair of layouts and picks its pair per chunk.
             with_texts!(texts_of(cols, n), |x| with_texts!(texts_of(cols, h), |y| {
-                pack(TextRowPair::new(x, y), start, rows, out, &test);
+                level.pack(TextRowPair::new(x, y), start, rows, out, &test);
             }));
         },
     )
@@ -277,27 +282,38 @@ impl Needle {
     }
 }
 
+/// What a list search compares each element with, and the SIMD level at
+/// which its loops run.
+struct ElementSearch<I> {
+    needle: Needle,
+    level: I,
+}
+
 /// The test of one element column: it marks the rows in `start .. start +
 /// rows` whose element equals the needle.
 type ElementTest<'c> = Box<dyn Fn(usize, usize, &mut Present) + 'c>;
 
-/// Returns the test of the element column `elements` against `needle`. A
-/// needle field takes its value from row `row` of `cols`. On a row where the
-/// needle has no value, the test compares whatever its memory holds, and
-/// `StepResult::searched` makes the row unknown.
-fn element_test<'c>(
-    needle: &Needle,
+/// Returns the test of the element column `elements` against the needle of
+/// `search`. A needle field takes its value from row `row` of `cols`. On a
+/// row where the needle has no value, the test compares whatever its memory
+/// holds, and `StepResult::searched` makes the row unknown.
+fn element_test<'c, I: Instructions>(
+    search: &ElementSearch<I>,
     cols: &[Option<Column<'c>>],
     row: usize,
     elements: &'c Column<'c>,
 ) -> ElementTest<'c> {
-    match needle {
+    let level = search.level;
+    match &search.needle {
         Needle::Never => never(),
-        Needle::Literal(literal) => literal_test(literal, elements),
+        Needle::Literal(literal) => literal_test(level, literal, elements),
         // Bind made a field needle for a field that has a column.
-        Needle::Field(n) => {
-            field_test(cols[*n].as_ref().expect("bind saw a column"), row, elements)
-        }
+        Needle::Field(n) => field_test(
+            level,
+            cols[*n].as_ref().expect("bind saw a column"),
+            row,
+            elements,
+        ),
     }
 }
 
@@ -307,7 +323,11 @@ fn never<'c>() -> ElementTest<'c> {
 }
 
 /// Returns the test of the element column `elements` against `literal`.
-fn literal_test<'c>(literal: &Literal, elements: &'c Column<'c>) -> ElementTest<'c> {
+fn literal_test<'c, I: Instructions>(
+    level: I,
+    literal: &Literal,
+    elements: &'c Column<'c>,
+) -> ElementTest<'c> {
     // The sets of `member.rs` convert the literal to the element type as
     // `==` does, so a list search and a membership agree on every pair. The
     // sets take their values as a list of literals, which here holds one.
@@ -317,21 +337,29 @@ fn literal_test<'c>(literal: &Literal, elements: &'c Column<'c>) -> ElementTest<
             // `with_int!` and `with_float!` expand into one arm per number
             // type, so the set is built for the type of the elements.
             with_int!(v.number_type(), |T| number_test(
+                level,
                 elements,
                 NumberSet::<T>::for_int(&kept)
             ))
         }
         (Kind::Floats(v, _), Literal::Int(_) | Literal::Float(_)) => {
             with_float!(v.number_type(), |T| number_test(
+                level,
                 elements,
                 NumberSet::<T>::for_float(&kept)
             ))
         }
-        (Kind::Booleans(..), Literal::Bool(b)) => booleans_test(elements, *b),
+        (Kind::Booleans(..), Literal::Bool(b)) => booleans_test(level, elements, *b),
         (Kind::Text(text, _), Literal::Text(_)) => {
             let (text, set) = (*text, TextSet::of(&kept));
             Box::new(move |start, rows, out: &mut Present| {
-                with_texts!(text, |t| pack(TextRows::new(t), start, rows, out, &set));
+                with_texts!(text, |t| level.pack(
+                    TextRows::new(t),
+                    start,
+                    rows,
+                    out,
+                    &set
+                ));
             })
         }
         // `Needle::of` keeps a literal only for elements of its kind.
@@ -340,20 +368,30 @@ fn literal_test<'c>(literal: &Literal, elements: &'c Column<'c>) -> ElementTest<
 }
 
 /// Returns the test that marks the number elements found in `set`.
-fn number_test<'c, T: Number>(elements: &'c Column<'c>, set: NumberSet<T>) -> ElementTest<'c> {
+fn number_test<'c, I: Instructions, T: Number>(
+    level: I,
+    elements: &'c Column<'c>,
+    set: NumberSet<T>,
+) -> ElementTest<'c> {
     // The set is empty when `T` cannot hold the literal, as 300 for a `u8`
     // column.
     if set.is_empty() {
         return never();
     }
     let values = T::values(elements.kind()).expect("the set was built for the element type");
-    Box::new(move |start, rows, out: &mut Present| pack(values, start, rows, out, &set))
+    Box::new(move |start, rows, out: &mut Present| {
+        level.pack(values, start, rows, out, &set);
+    })
 }
 
 /// Returns the test that marks the boolean elements equal to `value`.
-fn booleans_test<'c>(elements: &'c Column<'c>, value: bool) -> ElementTest<'c> {
+fn booleans_test<'c, I: Instructions>(
+    level: I,
+    elements: &'c Column<'c>,
+    value: bool,
+) -> ElementTest<'c> {
     Box::new(move |start, rows, out: &mut Present| {
-        write_booleans_of(elements, start, rows, out);
+        write_booleans_of(level, elements, start, rows, out);
         if !value {
             invert(out, rows);
         }
@@ -362,14 +400,19 @@ fn booleans_test<'c>(elements: &'c Column<'c>, value: bool) -> ElementTest<'c> {
 
 /// Returns the test of the element column `elements` against the value of
 /// row `row` of the needle column `needle`.
-fn field_test<'c>(needle: &Column<'c>, row: usize, elements: &'c Column<'c>) -> ElementTest<'c> {
+fn field_test<'c, I: Instructions>(
+    level: I,
+    needle: &Column<'c>,
+    row: usize,
+    elements: &'c Column<'c>,
+) -> ElementTest<'c> {
     match (needle.kind(), elements.kind()) {
         (Kind::Ints(..) | Kind::Floats(..), Kind::Ints(..) | Kind::Floats(..)) => {
             // `with_number!` expands into one arm per number type, so the
             // comparison is compiled for the needle's type `L` and the
             // elements' type `R`, as `x == y` on two number fields is.
-            with_number!(number_type(needle), |L| needle_number::<L>(
-                needle, row, elements
+            with_number!(number_type(needle), |L| needle_number::<I, L>(
+                level, needle, row, elements
             ))
         }
         (Kind::Booleans(b, _), Kind::Booleans(..)) => {
@@ -378,7 +421,7 @@ fn field_test<'c>(needle: &Column<'c>, row: usize, elements: &'c Column<'c>) -> 
                 Booleans::Bits(bits) => bits.get(row),
                 Booleans::Bytes(bytes) => bytes.get(row) != 0,
             };
-            booleans_test(elements, value)
+            booleans_test(level, elements, value)
         }
         (Kind::Text(n, _), Kind::Text(e, _)) => {
             let (n, e) = (*n, *e);
@@ -389,7 +432,7 @@ fn field_test<'c>(needle: &Column<'c>, row: usize, elements: &'c Column<'c>) -> 
                     let test = EqualsText {
                         needle: Encoded::form(Texts::get(&t, row)),
                     };
-                    with_texts!(e, |u| pack(TextRows::new(u), start, rows, out, &test));
+                    with_texts!(e, |u| level.pack(TextRows::new(u), start, rows, out, &test));
                 });
             })
         }
@@ -400,7 +443,8 @@ fn field_test<'c>(needle: &Column<'c>, row: usize, elements: &'c Column<'c>) -> 
 
 /// Returns the test of the number elements `elements` against row `row` of
 /// the needle column `needle`, which holds numbers of type `L`.
-fn needle_number<'c, L: Number>(
+fn needle_number<'c, I: Instructions, L: Number>(
+    level: I,
     needle: &Column<'c>,
     row: usize,
     elements: &'c Column<'c>,
@@ -408,16 +452,22 @@ fn needle_number<'c, L: Number>(
     // A row without a value reads whatever the memory holds, as the doc
     // comment of `element_test` says.
     let value = L::values(needle.kind()).expect("a number column").get(row);
-    with_number!(number_type(elements), |R| pair_test::<L, R>(
-        value, elements
+    with_number!(number_type(elements), |R| pair_test::<I, L, R>(
+        level, value, elements
     ))
 }
 
 /// Returns the test that marks the elements of type `R` that equal `value`.
-fn pair_test<'c, L: Number, R: Number>(value: L, elements: &'c Column<'c>) -> ElementTest<'c> {
+fn pair_test<'c, I: Instructions, L: Number, R: Number>(
+    level: I,
+    value: L,
+    elements: &'c Column<'c>,
+) -> ElementTest<'c> {
     let values = R::values(elements.kind()).expect("a number column");
     let test = EqualsNumber::<L, R>::new(value);
-    Box::new(move |start, rows, out: &mut Present| pack(values, start, rows, out, &test))
+    Box::new(move |start, rows, out: &mut Present| {
+        level.pack(values, start, rows, out, &test);
+    })
 }
 
 /// Returns the number type of a number column.
@@ -458,7 +508,8 @@ fn scan(elements: &Column<'_>, range: Range<usize>, test: &ElementTest<'_>) -> (
 /// Builds the loop of `needle in y`, where `y` is the list field `haystack`.
 /// It writes, per record, whether an element matched and whether the record
 /// is undecided because of a null element.
-fn list_search(haystack: usize, needle: Needle) -> SearchLoop {
+fn list_search<I: Instructions>(level: I, haystack: usize, needle: Needle) -> SearchLoop {
+    let search = ElementSearch { needle, level };
     Box::new(
         move |cols: &[Option<Column<'_>>],
               start: usize,
@@ -475,11 +526,11 @@ fn list_search(haystack: usize, needle: Needle) -> SearchLoop {
                 undecided[row / 64] |= u64::from(!hit && null) << (row % 64);
             };
             for_each_record(
+                &search,
                 cols,
                 lists_of(cols, haystack),
                 start,
                 rows,
-                &needle,
                 &mut mark,
             );
         },
@@ -488,7 +539,11 @@ fn list_search(haystack: usize, needle: Needle) -> SearchLoop {
 
 /// Builds the loop of `None in y`, where `y` is the list field `haystack`. It
 /// marks the records that hold a null element and leaves none undecided.
-fn null_search(haystack: usize) -> SearchLoop {
+fn null_search<I: Instructions>(level: I, haystack: usize) -> SearchLoop {
+    let search = ElementSearch {
+        needle: Needle::Never,
+        level,
+    };
     Box::new(
         move |cols: &[Option<Column<'_>>],
               start: usize,
@@ -503,11 +558,11 @@ fn null_search(haystack: usize) -> SearchLoop {
                 matched[row / 64] |= u64::from(null) << (row % 64);
             };
             for_each_record(
+                &search,
                 cols,
                 lists_of(cols, haystack),
                 start,
                 rows,
-                &Needle::Never,
                 &mut mark,
             );
         },
@@ -515,40 +570,40 @@ fn null_search(haystack: usize) -> SearchLoop {
 }
 
 /// Scans the elements of each record in `start .. start + rows` of `list`
-/// for `needle`, and passes the record's row in the chunk and the result of
-/// `scan` to `mark`.
-fn for_each_record<'c>(
+/// for the needle of `search`, and passes the record's row in the chunk and
+/// the result of `scan` to `mark`.
+fn for_each_record<'c, I: Instructions>(
+    search: &ElementSearch<I>,
     cols: &[Option<Column<'c>>],
     list: List<'c>,
     start: usize,
     rows: usize,
-    needle: &Needle,
     mark: &mut impl FnMut(usize, (bool, bool)),
 ) {
     // `storage` and `elements` both give the element column of a layout.
     match list {
         List::Offsets(AnyOffsets::I32(o)) => {
-            shared(cols, o, o.storage(), start, rows, needle, mark);
+            shared(search, cols, o, o.storage(), start, rows, mark);
         }
         List::Offsets(AnyOffsets::I64(o)) => {
-            shared(cols, o, o.storage(), start, rows, needle, mark);
+            shared(search, cols, o, o.storage(), start, rows, mark);
         }
         List::Offsets(AnyOffsets::U32(o)) => {
-            shared(cols, o, o.storage(), start, rows, needle, mark);
+            shared(search, cols, o, o.storage(), start, rows, mark);
         }
         List::Offsets(AnyOffsets::U64(o)) => {
-            shared(cols, o, o.storage(), start, rows, needle, mark);
+            shared(search, cols, o, o.storage(), start, rows, mark);
         }
-        List::Fixed(f) => shared(cols, f, f.storage(), start, rows, needle, mark),
-        List::Sized(AnySized::I32(s)) => shared(cols, s, s.elements(), start, rows, needle, mark),
-        List::Sized(AnySized::I64(s)) => shared(cols, s, s.elements(), start, rows, needle, mark),
-        List::Sized(AnySized::U32(s)) => shared(cols, s, s.elements(), start, rows, needle, mark),
-        List::Sized(AnySized::U64(s)) => shared(cols, s, s.elements(), start, rows, needle, mark),
+        List::Fixed(f) => shared(search, cols, f, f.storage(), start, rows, mark),
+        List::Sized(AnySized::I32(s)) => shared(search, cols, s, s.elements(), start, rows, mark),
+        List::Sized(AnySized::I64(s)) => shared(search, cols, s, s.elements(), start, rows, mark),
+        List::Sized(AnySized::U32(s)) => shared(search, cols, s, s.elements(), start, rows, mark),
+        List::Sized(AnySized::U64(s)) => shared(search, cols, s, s.elements(), start, rows, mark),
         // Each record is a column of its own, which gets a test of its own.
         List::PerRecord(p) => {
             for row in 0..rows {
                 let record = p.get(start + row);
-                let test = element_test(needle, cols, start + row, record);
+                let test = element_test(search, cols, start + row, record);
                 mark(row, scan(record, 0..record.rows(), &test));
             }
         }
@@ -557,27 +612,27 @@ fn for_each_record<'c>(
 
 /// Scans the records of a layout whose records are ranges of one element
 /// column, `elements`.
-fn shared<'a, L: Lists<'a, Record = Range<usize>>>(
+fn shared<'a, I: Instructions, L: Lists<'a, Record = Range<usize>>>(
+    search: &ElementSearch<I>,
     cols: &[Option<Column<'a>>],
     layout: L,
     elements: &'a Column<'a>,
     start: usize,
     rows: usize,
-    needle: &Needle,
     mark: &mut impl FnMut(usize, (bool, bool)),
 ) {
     // A literal needle is the same on every record, so the chunk builds its
     // test once. A needle field gives each record a test of its own value.
-    let once = match needle {
+    let once = match search.needle {
         Needle::Field(_) => None,
-        _ => Some(element_test(needle, cols, start, elements)),
+        _ => Some(element_test(search, cols, start, elements)),
     };
     for row in 0..rows {
         let range = layout.get(start + row);
         if let Some(test) = &once {
             mark(row, scan(elements, range, test));
         } else {
-            let test = element_test(needle, cols, start + row, elements);
+            let test = element_test(search, cols, start + row, elements);
             mark(row, scan(elements, range, &test));
         }
     }

@@ -13,7 +13,7 @@ use super::bind::{
 use super::number::Converted;
 use super::text::{Encoded, texts_of};
 use crate::column::{
-    Column, Number, Present, Test, TextRows, Texts, pack, with_float, with_int, with_texts,
+    Column, Instructions, Number, Present, Test, TextRows, Texts, with_float, with_int, with_texts,
 };
 use crate::plan::{Constant, Literal};
 
@@ -25,7 +25,12 @@ const SPLAT_LIMIT: usize = 8;
 /// Builds the step `x in values` for field `f`, whose column has type `t`.
 /// The step is true where the value equals one of `values`, false on the
 /// other rows with a value, and unknown on the rows without one.
-pub(super) fn bind_member(f: usize, t: FieldType, values: &[Literal]) -> BoundStep {
+pub(super) fn bind_member<I: Instructions>(
+    level: I,
+    f: usize,
+    t: FieldType,
+    values: &[Literal],
+) -> BoundStep {
     // The step gives what `x == a or x == b ...` gives for its values, with
     // one lookup per row in a set of the column's type.
     //
@@ -51,11 +56,17 @@ pub(super) fn bind_member(f: usize, t: FieldType, values: &[Literal]) -> BoundSt
         // number type, and each arm sets `T` to that type, so the set and its
         // loop are compiled for the column's type.
         FieldType::Number(n) if n.is_float() => {
-            with_float!(n, |T| number_loop(f, NumberSet::<T>::for_float(&kept)))
+            with_float!(n, |T| number_loop(
+                level,
+                f,
+                NumberSet::<T>::for_float(&kept)
+            ))
         }
-        FieldType::Number(n) => with_int!(n, |T| number_loop(f, NumberSet::<T>::for_int(&kept))),
-        FieldType::Bool => flags_loop(f, &kept),
-        FieldType::Text => text_loop(f, TextSet::of(&kept)),
+        FieldType::Number(n) => {
+            with_int!(n, |T| number_loop(level, f, NumberSet::<T>::for_int(&kept)))
+        }
+        FieldType::Bool => flags_loop(level, f, &kept),
+        FieldType::Text => text_loop(level, f, TextSet::of(&kept)),
         // No literal can equal a list, so the filter kept none, and a missing
         // field returned before the filter.
         FieldType::List(_) | FieldType::Absent => constant_loop(false),
@@ -202,20 +213,20 @@ impl<T: Number> Test<crate::column::Strided<'_, T>> for NumberSet<T> {
 
 /// Builds the loop that marks the rows of number field `f` whose value is in
 /// `set`.
-fn number_loop<T: Number>(f: usize, set: NumberSet<T>) -> ChunkLoop {
+fn number_loop<I: Instructions, T: Number>(level: I, f: usize, set: NumberSet<T>) -> ChunkLoop {
     if set.is_empty() {
         return constant_loop(false);
     }
     Box::new(
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
-            pack(values_of::<T>(cols, f), start, rows, out, &set);
+            level.pack(values_of::<T>(cols, f), start, rows, out, &set);
         },
     )
 }
 
 /// Builds the loop that marks the rows of boolean field `f` that hold one of
 /// the booleans in `kept`.
-fn flags_loop(f: usize, kept: &[&Literal]) -> ChunkLoop {
+fn flags_loop<I: Instructions>(level: I, f: usize, kept: &[&Literal]) -> ChunkLoop {
     let has = |b: bool| {
         kept.iter()
             .any(|l| matches!(l, Literal::Bool(x) if *x == b))
@@ -226,7 +237,7 @@ fn flags_loop(f: usize, kept: &[&Literal]) -> ChunkLoop {
         (false, false) => constant_loop(false),
         // One boolean is in the list. `value` is true when that boolean is
         // `True`, and the loop marks the rows that hold it.
-        (value, _) => booleans_equal(f, value),
+        (value, _) => booleans_equal(level, f, value),
     }
 }
 
@@ -275,7 +286,7 @@ impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for TextSet {
 
 /// Builds the loop that marks the rows of text field `f` whose text is in
 /// `set`.
-fn text_loop(f: usize, set: TextSet) -> ChunkLoop {
+fn text_loop<I: Instructions>(level: I, f: usize, set: TextSet) -> ChunkLoop {
     // Both lists hold the same texts, so one of them tells whether the set
     // is empty.
     if set.utf8.is_empty() {
@@ -285,7 +296,7 @@ fn text_loop(f: usize, set: TextSet) -> ChunkLoop {
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
             // Picks the layout of this batch's column, and runs the `pack`
             // that was compiled for that layout.
-            with_texts!(texts_of(cols, f), |t| pack(
+            with_texts!(texts_of(cols, f), |t| level.pack(
                 TextRows::new(t),
                 start,
                 rows,

@@ -27,8 +27,9 @@ use super::outcome::Fault;
 use super::search;
 use super::text;
 use crate::column::{
-    Booleans, CHUNK_WORDS, Column, Kind, Number, NumberType, Present, Shape, present_all,
-    present_from_bits, present_from_mask, with_float, with_int, with_number,
+    Booleans, CHUNK_WORDS, Column, Instructions, Kind, Level, Number, NumberType, Present, Shape,
+    present_all, present_from_bits, present_from_mask_at, with_float, with_int, with_level,
+    with_number,
 };
 use crate::plan::{Comparison, Constant, Literal, Operand, Program, Step};
 
@@ -143,7 +144,8 @@ impl Program {
     /// Specializes the program for the types of `columns`. `columns` holds
     /// one entry per field, in the order of `FieldTree::paths`, and `None`
     /// for a field that the source does not have. Bind reads only the types
-    /// of the columns, so any batch of the same schema can stand in.
+    /// of the columns, so any batch of the same schema can stand in. The
+    /// loops run at the highest SIMD level of this CPU.
     ///
     /// # Errors
     ///
@@ -151,6 +153,17 @@ impl Program {
     /// and `BindError::Unsupported` when the program compares or searches two
     /// fields whose types this version cannot handle yet.
     pub fn bind(&self, columns: &[Option<Column<'_>>]) -> Result<Bound, BindError> {
+        // Each arm compiles `bind_at` for its own level, and only the arm of
+        // the detected level runs.
+        with_level!(Level::detect(), |level| self.bind_at(level, columns))
+    }
+
+    /// Binds every step at `level`. Fails as `bind` does.
+    fn bind_at<I: Instructions>(
+        &self,
+        level: I,
+        columns: &[Option<Column<'_>>],
+    ) -> Result<Bound, BindError> {
         let expected = self.fields().paths().len();
         if columns.len() != expected {
             return Err(BindError::Columns {
@@ -162,7 +175,7 @@ impl Program {
         let steps = self
             .steps()
             .iter()
-            .map(|s| bind_step(s, &types))
+            .map(|s| bind_step(level, s, &types))
             .collect::<Result<_, _>>()?;
         Ok(Bound {
             types,
@@ -177,7 +190,11 @@ impl Program {
 /// search gets the loop that was compiled for the types of its columns, and a
 /// step that reads no column is copied as it is. Fails when the step compares
 /// or searches two fields whose types this version cannot handle yet.
-fn bind_step(step: &Step, types: &[FieldType]) -> Result<BoundStep, BindError> {
+fn bind_step<I: Instructions>(
+    level: I,
+    step: &Step,
+    types: &[FieldType],
+) -> Result<BoundStep, BindError> {
     // Each arm handles one kind of step. Only the steps that read a column
     // depend on `types`, and each of them hands its field's type to a function
     // that picks the loop.
@@ -185,14 +202,14 @@ fn bind_step(step: &Step, types: &[FieldType]) -> Result<BoundStep, BindError> {
         Step::Constant(c) => BoundStep::Constant(*c),
         // A field used as a condition, as `x` is in `x and y`, which is true,
         // false, unknown or a fault depending on the field's type.
-        Step::Condition(f) => bind_condition(*f, types[*f]),
+        Step::Condition(f) => bind_condition(level, *f, types[*f]),
         // A field without a column has no value on any row, so `x is None`
         // is true everywhere.
         Step::IsNull(f) if types[*f] == FieldType::Absent => BoundStep::Constant(Constant::True),
         Step::IsNull(f) => BoundStep::IsNull(*f),
-        Step::Member { field, values } => member::bind_member(*field, types[*field], values),
-        Step::Search { needle, haystack } => search::bind_search(needle, *haystack, types)?,
-        Step::HoldsNull(haystack) => search::bind_holds_null(*haystack, types[*haystack]),
+        Step::Member { field, values } => member::bind_member(level, *field, types[*field], values),
+        Step::Search { needle, haystack } => search::bind_search(level, needle, *haystack, types)?,
+        Step::HoldsNull(haystack) => search::bind_holds_null(level, *haystack, types[*haystack]),
         // `not`, `and` and `or` read the results of earlier steps by their
         // slots and no column, so they stay as the planner made them.
         Step::Not(a) => BoundStep::Not(*a),
@@ -204,13 +221,13 @@ fn bind_step(step: &Step, types: &[FieldType]) -> Result<BoundStep, BindError> {
             op,
             left: Operand::Field(f),
             right: Operand::Literal(literal),
-        } => bind_literal(*op, *f, types[*f], literal),
+        } => bind_literal(level, *op, *f, types[*f], literal),
         // Two fields, as in `x < y`, whose loop depends on both types.
         Step::Compare {
             op,
             left: Operand::Field(l),
             right: Operand::Field(r),
-        } => bind_fields(*op, *l, types[*l], *r, types[*r])?,
+        } => bind_fields(level, *op, *l, types[*l], *r, types[*r])?,
         Step::Compare {
             left: Operand::Literal(_),
             ..
@@ -220,7 +237,7 @@ fn bind_step(step: &Step, types: &[FieldType]) -> Result<BoundStep, BindError> {
 
 /// Builds the step of field `f`, whose column has type `t`, used on its own as
 /// a condition, as `x` is in `x and y`.
-fn bind_condition(f: usize, t: FieldType) -> BoundStep {
+fn bind_condition<I: Instructions>(level: I, f: usize, t: FieldType) -> BoundStep {
     match t {
         // A missing field is null on every row, and a null used as a
         // condition is unknown (ADR-0005).
@@ -228,7 +245,7 @@ fn bind_condition(f: usize, t: FieldType) -> BoundStep {
         // A boolean field as a condition means `x == True`.
         FieldType::Bool => BoundStep::Loop {
             fields: vec![f],
-            chunk: booleans_equal(f, true),
+            chunk: booleans_equal(level, f, true),
         },
         // A number, text or list as a condition is a fault (ADR-0041).
         _ => BoundStep::Faulted {
@@ -240,7 +257,13 @@ fn bind_condition(f: usize, t: FieldType) -> BoundStep {
 
 /// Builds the step of `x op literal`, where `x` is field `f` and its column
 /// has type `t`.
-fn bind_literal(op: Comparison, f: usize, t: FieldType, literal: &Literal) -> BoundStep {
+fn bind_literal<I: Instructions>(
+    level: I,
+    op: Comparison,
+    f: usize,
+    t: FieldType,
+    literal: &Literal,
+) -> BoundStep {
     // The arms test the pair (column type, literal) from the most specific
     // case to the least. The missing field, the orderings that fault, the
     // booleans, the texts and the pairs that can never be equal come first,
@@ -267,11 +290,11 @@ fn bind_literal(op: Comparison, f: usize, t: FieldType, literal: &Literal) -> Bo
         // `x == False` and `x != True` look for false.
         (FieldType::Bool, Literal::Bool(b)) => BoundStep::Loop {
             fields: vec![f],
-            chunk: booleans_equal(f, *b == (op == Comparison::Eq)),
+            chunk: booleans_equal(level, f, *b == (op == Comparison::Eq)),
         },
         (FieldType::Text, Literal::Text(text)) => BoundStep::Loop {
             fields: vec![f],
-            chunk: text::equals_literal(f, Arc::clone(text), op == Comparison::Eq),
+            chunk: text::equals_literal(level, f, Arc::clone(text), op == Comparison::Eq),
         },
         // The column and the literal have types that can never be equal, as
         // in `x == True` on a number column or `x == 5` on a text or list
@@ -287,18 +310,18 @@ fn bind_literal(op: Comparison, f: usize, t: FieldType, literal: &Literal) -> Bo
         // as a float (ADR-0041). Converting 2.5 to an int instead would make
         // `x == 2.5` true where `x` is 2.
         (FieldType::Number(n), &Literal::Float(x)) if !n.is_float() => {
-            with_int!(n, |T| widened::<T>(op, f, x))
+            with_int!(n, |T| widened::<I, T>(level, op, f, x))
         }
         // An int column against an int literal, as in `x > 5`: the literal
         // converts to the column's type once, here.
         (FieldType::Number(n), &Literal::Int(i)) if !n.is_float() => {
-            with_int!(n, |T| int_literal::<T>(op, f, i))
+            with_int!(n, |T| int_literal::<I, T>(level, op, f, i))
         }
         // A float column against any number literal: the literal converts
         // to the column's float type once, here, and the loop compares in
         // that type.
         (FieldType::Number(n), literal) => {
-            with_float!(n, |T| float_literal::<T>(op, f, literal))
+            with_float!(n, |T| float_literal::<I, T>(level, op, f, literal))
         }
     }
 }
@@ -306,7 +329,8 @@ fn bind_literal(op: Comparison, f: usize, t: FieldType, literal: &Literal) -> Bo
 /// Builds the step of `x op y`, where `x` is field `l` with column type `lt`
 /// and `y` is field `r` with column type `rt`. Fails for `==` and `!=` on two list
 /// fields, which this version cannot compare yet.
-fn bind_fields(
+fn bind_fields<I: Instructions>(
+    level: I,
     op: Comparison,
     l: usize,
     lt: FieldType,
@@ -326,9 +350,10 @@ fn bind_fields(
         // `R`, and `with_order!` does it for the operator `O`. So this
         // expression is a `match` over all 11 x 11 x 6 = 726 combinations,
         // and each arm holds a closure that calls `compare_columns` with its
-        // own `L`, `R` and `O`. The compiler builds one SIMD loop per arm,
-        // and the arm that matches the actual types is the closure that bind
-        // keeps. `run` then calls it once per chunk.
+        // own `L`, `R` and `O`. The compiler builds one SIMD loop per arm and
+        // per SIMD level of the target, because `bind_at` is compiled once
+        // per level. The arm that matches the actual types is the closure
+        // that bind keeps, and `run` calls it once per chunk.
         (FieldType::Number(ln), FieldType::Number(rn)) => {
             let chunk: ChunkLoop =
                 with_number!(ln, |L| with_number!(rn, |R| with_order!(op, |O| {
@@ -337,7 +362,8 @@ fn bind_fields(
                               start: usize,
                               rows: usize,
                               out: &mut Present| {
-                            compare_columns::<L, R, O>(
+                            compare_columns::<I, L, R, O>(
+                                level,
                                 values_of(cols, l),
                                 values_of(cols, r),
                                 start,
@@ -362,8 +388,8 @@ fn bind_fields(
             let chunk: ChunkLoop = Box::new(
                 move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
                     let mut right = [0; CHUNK_WORDS];
-                    write_booleans(cols, l, start, rows, out);
-                    write_booleans(cols, r, start, rows, &mut right);
+                    write_booleans(level, cols, l, start, rows, out);
+                    write_booleans(level, cols, r, start, rows, &mut right);
                     // XOR sets the bit of each row where `x` and `y` differ,
                     // which is the result of `x != y`.
                     for (word, other) in out.iter_mut().zip(right) {
@@ -380,7 +406,7 @@ fn bind_fields(
         // `x == y` or `x != y` on two text columns, in any two layouts.
         (FieldType::Text, FieldType::Text) if !op.is_ordering() => BoundStep::Loop {
             fields,
-            chunk: text::fields_equal(l, r, op == Comparison::Eq),
+            chunk: text::fields_equal(level, l, r, op == Comparison::Eq),
         },
         // Two lists can be equal, and this version has no loop that compares
         // them, so bind refuses the pair.
@@ -405,13 +431,25 @@ fn bind_fields(
 
 /// Builds the step for `x op i`, where `x` is field `f`, its column holds the
 /// int type `T`, and `i` is an int literal.
-fn int_literal<T: Number + TryFrom<i64>>(op: Comparison, f: usize, i: i64) -> BoundStep {
+fn int_literal<I: Instructions, T: Number + TryFrom<i64>>(
+    level: I,
+    op: Comparison,
+    f: usize,
+    i: i64,
+) -> BoundStep {
     let chunk: ChunkLoop = match Converted::<T>::of(i) {
         // `with_order!` turns the operator into a type `O`, so the loop is
         // compiled for that operator.
         Converted::Within(literal) => with_order!(op, |O| Box::new(
             move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
-                compare_with_literal::<T, O>(values_of(cols, f), literal, start, rows, out);
+                compare_with_literal::<I, T, O>(
+                    level,
+                    values_of(cols, f),
+                    literal,
+                    start,
+                    rows,
+                    out,
+                );
             }
         )),
         // When `T` cannot hold the literal, as in `x < 300` on a `u8`
@@ -428,7 +466,12 @@ fn int_literal<T: Number + TryFrom<i64>>(op: Comparison, f: usize, i: i64) -> Bo
 /// Builds the step for `x op literal`, where `x` is field `f` and its column
 /// holds the float type `T`. A literal too large for `T` becomes an
 /// infinity, which still compares correctly with every finite value.
-fn float_literal<T: Number>(op: Comparison, f: usize, literal: &Literal) -> BoundStep {
+fn float_literal<I: Instructions, T: Number>(
+    level: I,
+    op: Comparison,
+    f: usize,
+    literal: &Literal,
+) -> BoundStep {
     // The literal rounds to the nearest value of `T`, and the loop compares
     // with that. On an `f16` column, `x > 0.1` compares with the `f16`
     // closest to 0.1 (ADR-0041).
@@ -441,7 +484,7 @@ fn float_literal<T: Number>(op: Comparison, f: usize, literal: &Literal) -> Boun
     };
     let chunk: ChunkLoop = with_order!(op, |O| Box::new(
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
-            compare_with_literal::<T, O>(values_of(cols, f), literal, start, rows, out);
+            compare_with_literal::<I, T, O>(level, values_of(cols, f), literal, start, rows, out);
         }
     ));
     BoundStep::Loop {
@@ -453,10 +496,10 @@ fn float_literal<T: Number>(op: Comparison, f: usize, literal: &Literal) -> Boun
 /// Builds the step for `x op literal`, where `x` is field `f`, its column
 /// holds the int type `T`, and the literal is the float `x`. Each int
 /// converts to `f64` before the comparison.
-fn widened<T: Number>(op: Comparison, f: usize, x: f64) -> BoundStep {
+fn widened<I: Instructions, T: Number>(level: I, op: Comparison, f: usize, x: f64) -> BoundStep {
     let chunk: ChunkLoop = with_order!(op, |O| Box::new(
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
-            compare_widened::<T, O>(values_of(cols, f), x, start, rows, out);
+            compare_widened::<I, T, O>(level, values_of(cols, f), x, start, rows, out);
         }
     ));
     BoundStep::Loop {
@@ -467,10 +510,10 @@ fn widened<T: Number>(op: Comparison, f: usize, x: f64) -> BoundStep {
 
 /// Builds the loop that marks the rows where boolean field `f` equals
 /// `value`.
-pub(super) fn booleans_equal(f: usize, value: bool) -> ChunkLoop {
+pub(super) fn booleans_equal<I: Instructions>(level: I, f: usize, value: bool) -> ChunkLoop {
     Box::new(
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
-            write_booleans(cols, f, start, rows, out);
+            write_booleans(level, cols, f, start, rows, out);
             if !value {
                 invert(out, rows);
             }
@@ -480,7 +523,8 @@ pub(super) fn booleans_equal(f: usize, value: bool) -> ChunkLoop {
 
 /// Sets the bit in `out` of each row in `start .. start + rows` where the
 /// boolean field `f` is true.
-fn write_booleans(
+fn write_booleans<I: Instructions>(
+    level: I,
     cols: &[Option<Column<'_>>],
     f: usize,
     start: usize,
@@ -492,12 +536,18 @@ fn write_booleans(
     let column = cols[f]
         .as_ref()
         .expect("run checked the type of the column");
-    write_booleans_of(column, start, rows, out);
+    write_booleans_of(level, column, start, rows, out);
 }
 
 /// Sets the bit in `out` of each row in `start .. start + rows` where the
 /// boolean column `column` is true.
-pub(super) fn write_booleans_of(column: &Column<'_>, start: usize, rows: usize, out: &mut Present) {
+pub(super) fn write_booleans_of<I: Instructions>(
+    level: I,
+    column: &Column<'_>,
+    start: usize,
+    rows: usize,
+    out: &mut Present,
+) {
     let Kind::Booleans(booleans, _) = *column.kind() else {
         unreachable!("the caller checked that the column holds booleans")
     };
@@ -505,11 +555,11 @@ pub(super) fn write_booleans_of(column: &Column<'_>, start: usize, rows: usize, 
         // Bit-packed booleans, as Arrow stores them, have the same layout as
         // our bitmaps, so the bits are copied as they are.
         Booleans::Bits(bits) => present_from_bits(bits, start, rows, out),
-        // One byte per boolean, as numpy stores them. `present_from_mask`
+        // One byte per boolean, as numpy stores them. `present_from_mask_at`
         // sets the bit of each row whose byte is zero, which here are the
         // false rows, so the bits are inverted afterwards.
         Booleans::Bytes(bytes) => {
-            present_from_mask(bytes, start, rows, out);
+            present_from_mask_at(level, bytes, start, rows, out);
             invert(out, rows);
         }
     }

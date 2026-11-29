@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use crate::column::{
-    Column, Kind, Present, Test, Text, TextRowPair, TextRows, Texts, Unit, pack, with_texts,
+    Column, Instructions, Kind, Present, Test, Text, TextRowPair, TextRows, Texts, Unit, with_texts,
 };
 use crate::plan::TextLiteral;
 
@@ -94,14 +94,19 @@ impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for AgainstText
 
 /// Builds the loop that marks the rows where text field `f` equals
 /// `literal`, or differs from it when `equal` is false.
-pub(super) fn equals_literal(f: usize, literal: Arc<TextLiteral>, equal: bool) -> ChunkLoop {
+pub(super) fn equals_literal<I: Instructions>(
+    level: I,
+    f: usize,
+    literal: Arc<TextLiteral>,
+    equal: bool,
+) -> ChunkLoop {
     let test = AgainstText { literal, equal };
     Box::new(
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
             // Bind only knows that the column holds texts. Each batch may hold
             // them in another layout, so the loop picks the layout each time it
             // runs, which is once per chunk.
-            with_texts!(texts_of(cols, f), |t| pack(
+            with_texts!(texts_of(cols, f), |t| level.pack(
                 TextRows::new(t),
                 start,
                 rows,
@@ -136,14 +141,19 @@ where
 
 /// Builds the loop that marks the rows where text fields `l` and `r` are
 /// equal, or differ when `equal` is false.
-pub(super) fn fields_equal(l: usize, r: usize, equal: bool) -> ChunkLoop {
+pub(super) fn fields_equal<I: Instructions>(
+    level: I,
+    l: usize,
+    r: usize,
+    equal: bool,
+) -> ChunkLoop {
     let test = BetweenTexts { equal };
     Box::new(
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
             // The two layouts are known only per batch, so the loop is
             // compiled for each pair of layouts and picks its pair per chunk.
             with_texts!(texts_of(cols, l), |x| with_texts!(texts_of(cols, r), |y| {
-                pack(TextRowPair::new(x, y), start, rows, out, &test);
+                level.pack(TextRowPair::new(x, y), start, rows, out, &test);
             }));
         },
     )

@@ -254,7 +254,7 @@ pub(crate) trait Test<S: Source> {
 }
 
 /// The test of a byte mask: the byte is zero, so the row has a value.
-struct ZeroByte;
+pub(crate) struct ZeroByte;
 
 impl Test<Strided<'_, u8>> for ZeroByte {
     #[inline(always)]
@@ -324,16 +324,6 @@ pub(crate) fn pack<S: Source, X: Test<S>>(
 #[inline(always)]
 fn set_if(out: &mut Present, row: usize, on: bool) {
     out[row / 64] |= u64::from(on) << (row % 64);
-}
-
-/// Writes the bitmap of the rows `start .. start + rows` of a byte mask into
-/// `out`: a row has a value where its byte is zero.
-///
-/// # Panics
-///
-/// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past `mask`.
-pub fn present_from_mask(mask: Strided<'_, u8>, start: usize, rows: usize, out: &mut Present) {
-    pack(mask, start, rows, out, &ZeroByte);
 }
 
 /// The test of a float: the value is not a NaN, so the row keeps its value.

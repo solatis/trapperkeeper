@@ -5,11 +5,13 @@
 //! the operator. The compiler then builds a separate SIMD loop for each
 //! combination that bind asks for. `pack` in `src/column/` runs the loop:
 //! it reads 64 rows at a time and turns the answers into one bit per row.
+//! Each loop is also compiled once per SIMD level of the target, and bind
+//! picks the copy for the CPU (`src/column/level.rs`).
 
 use std::marker::PhantomData;
 use std::simd::Simd;
 
-use crate::column::{Number, Pair, Present, Strided, Test, pack};
+use crate::column::{Instructions, Number, Pair, Present, Strided, Test};
 use crate::plan::Comparison;
 
 /// A comparison operator as a type, such as `Less` for `<`.
@@ -188,7 +190,8 @@ impl<T: Number, O: Order> Test<Strided<'_, T>> for AgainstFloat<O> {
 
 /// Computes `x op literal` for the rows `start .. start + rows` of `values`
 /// and writes one bit per row into `out`, set where it is true.
-pub(crate) fn compare_with_literal<T: Number, O: Order>(
+pub(crate) fn compare_with_literal<I: Instructions, T: Number, O: Order>(
+    level: I,
     values: Strided<'_, T>,
     literal: T,
     start: usize,
@@ -199,13 +202,14 @@ pub(crate) fn compare_with_literal<T: Number, O: Order>(
         literal,
         order: PhantomData,
     };
-    pack(values, start, rows, out, &test);
+    level.pack(values, start, rows, out, &test);
 }
 
 /// Computes `x op literal` for the rows `start .. start + rows` of an int
 /// column and a float literal, converting each int to `f64`, and writes one
 /// bit per row into `out`.
-pub(crate) fn compare_widened<T: Number, O: Order>(
+pub(crate) fn compare_widened<I: Instructions, T: Number, O: Order>(
+    level: I,
     values: Strided<'_, T>,
     literal: f64,
     start: usize,
@@ -216,7 +220,7 @@ pub(crate) fn compare_widened<T: Number, O: Order>(
         literal,
         order: PhantomData,
     };
-    pack(values, start, rows, out, &test);
+    level.pack(values, start, rows, out, &test);
 }
 
 /// An int literal converted to an int column's type `T`.
@@ -459,7 +463,8 @@ fn in_type<C: Number, L: Number, R: Number, O: Order>(
 ///
 /// Panics when the two columns hold different numbers of values, when `rows`
 /// is above `CHUNK_ROWS` or when the chunk reaches past the columns.
-pub(crate) fn compare_columns<L: Number, R: Number, O: Order>(
+pub(crate) fn compare_columns<I: Instructions, L: Number, R: Number, O: Order>(
+    level: I,
     left: Strided<'_, L>,
     right: Strided<'_, R>,
     start: usize,
@@ -467,7 +472,7 @@ pub(crate) fn compare_columns<L: Number, R: Number, O: Order>(
     out: &mut Present,
 ) {
     let test = Columns::<L, R, O> { order: PhantomData };
-    pack(Pair::new(left, right), start, rows, out, &test);
+    level.pack(Pair::new(left, right), start, rows, out, &test);
 }
 
 /// What `pack` runs to compute `element == needle` for each element of a
