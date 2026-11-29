@@ -364,8 +364,7 @@ fn bind_fields<I: Instructions>(
         // and each arm holds a closure that calls `compare_columns` with its
         // own `L`, `R` and `O`. The compiler builds one SIMD loop per arm and
         // per SIMD level of the target, because `bind_at` is compiled once
-        // per level. The arm that matches the actual types is the closure
-        // that bind keeps, and `run` calls it once per chunk.
+        // per level.
         (FieldType::Number(ln), FieldType::Number(rn)) => {
             let chunk: ChunkLoop =
                 with_number!(ln, |L| with_number!(rn, |R| with_order!(op, |O| {
