@@ -67,8 +67,8 @@ convention.
 
 The loops over values that lie one after the other use `std::simd`, and the
 engine crate turns on the unstable feature `portable_simd` for it. A strided
-column keeps a plain loop (owner, 2026-11-26). Bind picks the copy of each
-loop for the SIMD level of the CPU (`adr/0045`).
+column keeps a plain loop (owner, 2026-11-26). Each loop compiles once
+per SIMD level, and bind picks the copy for the CPU (`adr/0045`).
 
 A single row runs the same plan as a batch.
 
