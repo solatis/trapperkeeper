@@ -3,6 +3,10 @@
 //! list such as `x in [1, 2, 3]`, so one lookup per row gives what
 //! `x == 1 or x == 2 or x == 3` gives. A list search with a literal needle
 //! uses these sets too, with a set of one value.
+//!
+//! A helper that a loop runs for each row, or for each group of 64 rows, is
+//! `#[inline(always)]`. It then compiles into the copy of the loop for each
+//! SIMD level, which `src/column/level.rs` describes.
 
 use std::cmp::Ordering;
 use std::simd::Simd;
@@ -24,7 +28,8 @@ const SPLAT_LIMIT: usize = 8;
 
 /// Builds the step `x in values` for field `f`, whose column has type `t`.
 /// The step is true where the value equals one of `values`, false on the
-/// other rows with a value, and unknown on the rows without one.
+/// other rows with a value, and unknown on the rows without one. Its loop
+/// runs at `level`, the SIMD level that bind detected.
 pub(super) fn bind_member<I: Instructions>(
     level: I,
     f: usize,
