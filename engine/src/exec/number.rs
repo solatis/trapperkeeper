@@ -458,7 +458,7 @@ fn in_type<C: Number, L: Number, R: Number, O: Order>(
     O::lanes(L::convert_lanes::<C>(left), R::convert_lanes::<C>(right))
 }
 
-/// Computes `x op y` row by row for the rows `start .. start + rows` of the
+/// Computes `x op y` for each row in `start .. start + rows` of the
 /// columns `left` and `right`, and writes one bit per row into `out`, set
 /// where it is true. Both values of a row convert to the type that `common`
 /// picks. Runs at `level`, the SIMD level that bind detected.
