@@ -6,7 +6,9 @@
 //! combination that bind asks for. `pack` in `src/column/` runs the loop:
 //! it reads 64 rows at a time and turns the answers into one bit per row.
 //! Each loop is also compiled once per SIMD level of the target, and bind
-//! picks the copy for the CPU (`src/column/level.rs`).
+//! picks the copy for the CPU (`src/column/level.rs`). A helper that a loop
+//! runs for each row, or for each group of 64 rows, is `#[inline(always)]`,
+//! so that it compiles into each of these copies.
 
 use std::marker::PhantomData;
 use std::simd::Simd;
@@ -189,7 +191,8 @@ impl<T: Number, O: Order> Test<Strided<'_, T>> for AgainstFloat<O> {
 }
 
 /// Computes `x op literal` for the rows `start .. start + rows` of `values`
-/// and writes one bit per row into `out`, set where it is true.
+/// and writes one bit per row into `out`, set where it is true. Runs at
+/// `level`, the SIMD level that bind detected.
 pub(crate) fn compare_with_literal<I: Instructions, T: Number, O: Order>(
     level: I,
     values: Strided<'_, T>,
@@ -207,7 +210,8 @@ pub(crate) fn compare_with_literal<I: Instructions, T: Number, O: Order>(
 
 /// Computes `x op literal` for the rows `start .. start + rows` of an int
 /// column and a float literal, converting each int to `f64`, and writes one
-/// bit per row into `out`.
+/// bit per row into `out`. Runs at `level`, the SIMD level that bind
+/// detected.
 pub(crate) fn compare_widened<I: Instructions, T: Number, O: Order>(
     level: I,
     values: Strided<'_, T>,
@@ -457,7 +461,7 @@ fn in_type<C: Number, L: Number, R: Number, O: Order>(
 /// Computes `x op y` row by row for the rows `start .. start + rows` of the
 /// columns `left` and `right`, and writes one bit per row into `out`, set
 /// where it is true. Both values of a row convert to the type that `common`
-/// picks.
+/// picks. Runs at `level`, the SIMD level that bind detected.
 ///
 /// # Panics
 ///
