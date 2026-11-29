@@ -1,6 +1,10 @@
 //! The layouts of a text column and the trait `Texts` through which a loop
 //! reads any of them. A layout reads each text where the source holds it and
 //! copies none.
+//!
+//! A helper that a loop runs for each row, or for each group of 64 rows, is
+//! `#[inline(always)]`. It then compiles into the copy of the loop for each
+//! SIMD level, which `level.rs` describes.
 
 use std::marker::PhantomData;
 use std::ops::Range;
