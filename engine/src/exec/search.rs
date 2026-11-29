@@ -500,9 +500,9 @@ fn scan<I: Instructions>(
     range: Range<usize>,
     test: &ElementTest<'_>,
 ) -> (bool, bool) {
-    // A list may hold more elements than a chunk has rows.
     let (mut hit, mut null) = (false, false);
     let mut at = range.start;
+    // A list may hold more elements than a chunk has rows.
     while at < range.end && !hit {
         let rows = (range.end - at).min(CHUNK_ROWS);
         let (mut present, mut all, mut equal) =
