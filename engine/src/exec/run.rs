@@ -52,9 +52,9 @@ impl Bound {
         // 1. Check that each column has the type that bind saw and `rows`
         //    rows. The loops read a column's memory as that type, so a wrong
         //    type would read garbage.
-        // 2. For each chunk, compute once per field which rows have a value,
-        //    with the presence pass at the SIMD level of the bind. Every step
-        //    that reads the field uses this bitmap.
+        // 2. For each chunk, compute once per field which rows have a value.
+        //    The presence pass that bind built does it, at the SIMD level that
+        //    bind detected. Every step that reads the field uses this bitmap.
         // 3. Run the steps from first to last. A step reads the bitmaps of its
         //    fields or the results of earlier steps, and its own result goes
         //    into `results` at the index of its slot.
