@@ -157,7 +157,8 @@ impl<'a> Column<'a> {
     /// where the row has a value, and runs at `level`. Bit `i` of `out` is
     /// row `start + i`, and the bits from `rows` on are 0. A float row holding
     /// NaN counts as having no value. `Bound::run` calls it for every field,
-    /// at the level that `Program::bind` detected.
+    /// and a list search for the column of the elements, at the level that
+    /// `Program::bind` detected.
     ///
     /// # Panics
     ///
@@ -209,13 +210,14 @@ impl<'a> Column<'a> {
 /// # Panics
 ///
 /// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past `mask`.
+// The column tests call this form, so it stays public.
 pub fn present_from_mask(mask: Strided<'_, u8>, start: usize, rows: usize, out: &mut Present) {
     with_level!(Level::detect(), |level| present_from_mask_at(
         level, mask, start, rows, out
     ));
 }
 
-/// Runs `present_from_mask` at `level`.
+/// Writes the bitmap that `present_from_mask` writes, at `level`.
 pub(crate) fn present_from_mask_at<I: Instructions>(
     level: I,
     mask: Strided<'_, u8>,
@@ -237,13 +239,14 @@ pub(crate) fn present_from_mask_at<I: Instructions>(
 ///
 /// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past
 /// `values`.
+// The column tests call this form, so it stays public.
 pub fn clear_nan<T: Float>(values: Strided<'_, T>, start: usize, rows: usize, out: &mut Present) {
     with_level!(Level::detect(), |level| clear_nan_at(
         level, values, start, rows, out
     ));
 }
 
-/// Runs `clear_nan` at `level`.
+/// Clears the bits that `clear_nan` clears, at `level`.
 pub(crate) fn clear_nan_at<I: Instructions, T: Float>(
     level: I,
     values: Strided<'_, T>,
@@ -252,9 +255,9 @@ pub(crate) fn clear_nan_at<I: Instructions, T: Float>(
     out: &mut Present,
 ) {
     let mut not_nan = [0; CHUNK_WORDS];
-    // `Float` is public, and a method of it cannot name the crate-private
-    // `Instructions`, so the NaN test of each float type is picked here from
-    // the case of `Floats`.
+    // A method of the public trait `Float` cannot name the crate-private
+    // trait `Instructions`. So this function picks the NaN test of each float
+    // type from its case of `Floats`.
     match T::to_floats(values) {
         Floats::F16(v) => {
             // `NotNan` tests an `f16` through its bits, so the run is read
