@@ -249,9 +249,8 @@ impl<L: SimdElement, R: SimdElement> Source for Pair<'_, L, R> {
 // running both over the same data, with values one, two and three positions
 // apart. `Level::detect` picks the level of each run of the tests from the
 // CPU that runs them, so no test runs the copies below that level. The
-// executor's
-// comparisons are allowed to differ on rows without a value, because the
-// executor throws away the result of those rows.
+// executor's comparisons are allowed to differ on rows without a value,
+// because the executor throws away the result of those rows.
 pub(crate) trait Test<S: Source> {
     /// Answers for 64 rows at once and returns one bit per row, row `i` in
     /// bit `i`.
