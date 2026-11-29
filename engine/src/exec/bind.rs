@@ -44,9 +44,9 @@ pub struct Bound {
     // the program.
     pub(super) rules: Vec<(Uuid, usize)>,
     // The presence pass, which marks the rows of a chunk where a field has a
-    // value. `run` calls it for every field. It is a boxed closure over the
-    // value of the level's type, so each call runs the copy of the level that
-    // bind detected without a match on `Level`.
+    // value. `run` calls it for every field. It is a boxed closure that holds
+    // the value of a level type, such as `X86V3`, so each call runs the copy
+    // of the level that bind detected without a match on `Level`.
     pub(super) presence: PresenceLoop,
 }
 
