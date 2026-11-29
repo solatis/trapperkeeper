@@ -173,11 +173,13 @@ impl<T: SimdElement> Source for Strided<'_, T> {
         self.as_slice().is_some()
     }
 
+    #[inline(always)]
     fn lanes(&self, row: usize) -> Simd<T, 64> {
         let values = self.as_slice().expect("the values lie one after the other");
         Simd::from_slice(&values[row..row + 64])
     }
 
+    #[inline(always)]
     unsafe fn one(&self, row: usize) -> T {
         // SAFETY: the caller keeps `row` below `len`.
         unsafe { self.get_unchecked(row) }
@@ -222,10 +224,12 @@ impl<L: SimdElement, R: SimdElement> Source for Pair<'_, L, R> {
         self.left.is_contiguous() && self.right.is_contiguous()
     }
 
+    #[inline(always)]
     fn lanes(&self, row: usize) -> Self::Lanes {
         (self.left.lanes(row), self.right.lanes(row))
     }
 
+    #[inline(always)]
     unsafe fn one(&self, row: usize) -> (L, R) {
         // SAFETY: the caller keeps `row` below `len`, which is the length of
         // both runs.
@@ -253,10 +257,12 @@ pub(crate) trait Test<S: Source> {
 struct ZeroByte;
 
 impl Test<Strided<'_, u8>> for ZeroByte {
+    #[inline(always)]
     fn lanes(&self, values: Simd<u8, 64>) -> u64 {
         values.simd_eq(Simd::splat(0)).to_bitmask()
     }
 
+    #[inline(always)]
     fn one(&self, value: u8) -> bool {
         value == 0
     }
@@ -271,6 +277,7 @@ impl Test<Strided<'_, u8>> for ZeroByte {
 ///
 /// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past the end
 /// of `source`.
+#[inline(always)]
 pub(crate) fn pack<S: Source, X: Test<S>>(
     source: S,
     start: usize,
@@ -314,6 +321,7 @@ pub(crate) fn pack<S: Source, X: Test<S>>(
 }
 
 /// Sets the bit of `row` in `out` when `on` is true.
+#[inline(always)]
 fn set_if(out: &mut Present, row: usize, on: bool) {
     out[row / 64] |= u64::from(on) << (row % 64);
 }
@@ -332,20 +340,24 @@ pub fn present_from_mask(mask: Strided<'_, u8>, start: usize, rows: usize, out: 
 struct NotNan;
 
 impl Test<Strided<'_, f32>> for NotNan {
+    #[inline(always)]
     fn lanes(&self, values: Simd<f32, 64>) -> u64 {
         !values.is_nan().to_bitmask()
     }
 
+    #[inline(always)]
     fn one(&self, value: f32) -> bool {
         !value.is_nan()
     }
 }
 
 impl Test<Strided<'_, f64>> for NotNan {
+    #[inline(always)]
     fn lanes(&self, values: Simd<f64, 64>) -> u64 {
         !values.is_nan().to_bitmask()
     }
 
+    #[inline(always)]
     fn one(&self, value: f64) -> bool {
         !value.is_nan()
     }
@@ -360,6 +372,7 @@ const F16_INFINITY: u16 = f16::INFINITY.to_bits();
 // comparison converts every value to `f32` first, and the int test avoids
 // that cost on every target.
 impl Test<Strided<'_, u16>> for NotNan {
+    #[inline(always)]
     fn lanes(&self, values: Simd<u16, 64>) -> u64 {
         // `0x7fff` clears the sign bit, so a negative NaN tests like a
         // positive one.
@@ -368,6 +381,7 @@ impl Test<Strided<'_, u16>> for NotNan {
             .to_bitmask()
     }
 
+    #[inline(always)]
     fn one(&self, value: u16) -> bool {
         // `0x7fff` clears the sign bit, as in `lanes`.
         (value & 0x7fff) <= F16_INFINITY

@@ -152,6 +152,7 @@ fn sorted<U: Number>(mut values: Vec<U>) -> Vec<U> {
 }
 
 /// Whether the sorted set `set` holds `v`.
+#[inline(always)]
 fn contains<U: Number>(set: &[U], v: U) -> bool {
     // A NaN row has no order. It is a row without a value, whose result
     // `StepResult::compared` throws away, so any answer serves.
@@ -161,6 +162,7 @@ fn contains<U: Number>(set: &[U], v: U) -> bool {
 
 /// Returns one bit per lane of `lanes`, set where the lane's value is in the
 /// sorted set `set`.
+#[inline(always)]
 fn lanes_in<U: Number>(set: &[U], lanes: Simd<U, 64>) -> u64 {
     // A short set compares all 64 lanes with each of its values, which costs
     // a few vector compares. A longer set looks each lane up by binary
@@ -179,6 +181,7 @@ fn lanes_in<U: Number>(set: &[U], lanes: Simd<U, 64>) -> u64 {
 }
 
 impl<T: Number> Test<crate::column::Strided<'_, T>> for NumberSet<T> {
+    #[inline(always)]
     fn lanes(&self, lanes: Simd<T, 64>) -> u64 {
         let mut hits = lanes_in(&self.values, lanes);
         // The float literals of an int column compare with each row widened
@@ -189,6 +192,7 @@ impl<T: Number> Test<crate::column::Strided<'_, T>> for NumberSet<T> {
         hits
     }
 
+    #[inline(always)]
     fn one(&self, v: T) -> bool {
         // The guard skips the widening, as in `lanes`.
         contains(&self.values, v)
@@ -256,10 +260,12 @@ impl TextSet {
 
 impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for TextSet {
     // As for `AgainstText` in `text.rs`, `pack` reads every row through `one`.
+    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }
 
+    #[inline(always)]
     fn one(&self, row: &'a [T::Unit]) -> bool {
         T::Unit::pick(&self.utf8, &self.utf32)
             .binary_search_by(|t| (**t).cmp(row))

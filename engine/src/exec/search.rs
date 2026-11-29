@@ -111,10 +111,12 @@ struct ContainsText {
 
 impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for ContainsText {
     // As for `AgainstText` in `text.rs`, `pack` reads every row through `one`.
+    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }
 
+    #[inline(always)]
     fn one(&self, row: &'a [T::Unit]) -> bool {
         match T::Unit::form(row) {
             Form::Utf8(bytes) => self.utf8.is_match(bytes),
@@ -172,10 +174,12 @@ where
     H: Texts<'a, Unit: Encoded + 'a>,
 {
     // As for `AgainstText` in `text.rs`, `pack` reads every row through `one`.
+    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }
 
+    #[inline(always)]
     fn one(&self, (needle, haystack): (&'a [N::Unit], &'a [H::Unit])) -> bool {
         let mut units = self.units.borrow_mut();
         match (N::Unit::form(needle), H::Unit::form(haystack)) {

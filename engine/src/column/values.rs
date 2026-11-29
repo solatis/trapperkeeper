@@ -81,6 +81,7 @@ impl<'a, T: Copy> Strided<'a, T> {
     /// The values as a slice, when they lie one after the other. `None` for a
     /// run with a larger stride.
     #[must_use]
+    #[inline(always)]
     pub fn as_slice(&self) -> Option<&'a [T]> {
         // A stride equal to the size of `T` leaves no bytes between the
         // values, so the run is a slice.
@@ -129,6 +130,7 @@ impl<'a, T: Copy> Strided<'a, T> {
     /// # Safety
     ///
     /// `row` is below `len`.
+    #[inline(always)]
     pub(crate) unsafe fn get_unchecked(&self, row: usize) -> T {
         // SAFETY: the caller keeps `row` below `len`, and the constructor's
         // contract makes the value at `first` plus `row * stride` bytes
@@ -353,18 +355,22 @@ macro_rules! number {
                 }
             }
 
+            #[inline(always)]
             fn lt_lanes(left: Simd<Self, 64>, right: Simd<Self, 64>) -> u64 {
                 left.simd_lt(right).to_bitmask()
             }
 
+            #[inline(always)]
             fn eq_lanes(left: Simd<Self, 64>, right: Simd<Self, 64>) -> u64 {
                 left.simd_eq(right).to_bitmask()
             }
 
+            #[inline(always)]
             fn convert_lanes<C: Number>(lanes: Simd<Self, 64>) -> Simd<C, 64> {
                 lanes.cast::<C>()
             }
 
+            #[inline(always)]
             fn convert<C: Number>(self) -> C {
                 // Rust's `as` takes no generic target type, so a cast of one
                 // lane stands in for it and converts as `as` does.

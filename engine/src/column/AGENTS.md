@@ -52,6 +52,9 @@ bit per answer.
   through `pack`. A change to `pack` changes how the engine reads memory, so it is
   a case for the Miri workflow, which the root `AGENTS.md` says when an agent
   may start.
+- Every helper between `pack` and a SIMD instruction or a comparison of
+  numbers is `#[inline(always)]`, because a helper left out of line compiles
+  with the features of the default target CPU.
 - A new layout or loop gets a property in `engine/tests/column.rs` that builds
   it from generated data and reads the data back. The property runs under
   Miri in the nightly workflow `miri.yml`.

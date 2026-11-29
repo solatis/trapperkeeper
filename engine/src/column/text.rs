@@ -495,11 +495,13 @@ impl<'a, T: Texts<'a, Unit: 'a>> Source for TextRows<'a, T> {
         false
     }
 
+    #[inline(always)]
     fn lanes(&self, _: usize) {
         unreachable!("`pack` loads 64 rows only from a contiguous source")
     }
 
     // `Texts::get` checks the row itself, so the call needs no `unsafe` block.
+    #[inline(always)]
     unsafe fn one(&self, row: usize) -> &'a [T::Unit] {
         self.0.get(row)
     }
@@ -533,6 +535,7 @@ impl<'a, L: Texts<'a, Unit: 'a>, R: Texts<'a, Unit: 'a>> Source for TextRowPair<
         false
     }
 
+    #[inline(always)]
     fn lanes(&self, _: usize) {
         unreachable!("`pack` loads 64 rows only from a contiguous source")
     }
@@ -540,6 +543,7 @@ impl<'a, L: Texts<'a, Unit: 'a>, R: Texts<'a, Unit: 'a>> Source for TextRowPair<
     // `Texts::get` checks the row itself, so the call needs no `unsafe`
     // block, and a right layout with fewer rows panics instead of reading
     // past its end.
+    #[inline(always)]
     unsafe fn one(&self, row: usize) -> Self::One {
         (self.0.get(row), self.1.get(row))
     }

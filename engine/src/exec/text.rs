@@ -78,10 +78,12 @@ impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for AgainstText
     // A text source has no lanes, because `TextRows` tells `pack` that its
     // rows do not lie next to each other, so `pack` reads every row through
     // `one`.
+    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }
 
+    #[inline(always)]
     fn one(&self, row: &'a [T::Unit]) -> bool {
         // `of` gives the literal in the column's encoding (ADR-0041). A row
         // without a value compares whatever units it holds, and
@@ -121,10 +123,12 @@ where
     R: Texts<'a, Unit: Encoded + 'a>,
 {
     // As for `AgainstText`, `pack` reads every row through `one`.
+    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }
 
+    #[inline(always)]
     fn one(&self, (left, right): (&'a [L::Unit], &'a [R::Unit])) -> bool {
         same_text(L::Unit::form(left), R::Unit::form(right)) == self.equal
     }
@@ -193,10 +197,12 @@ pub(super) struct EqualsText<'n> {
 
 impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for EqualsText<'_> {
     // As for `AgainstText`, `pack` reads every row through `one`.
+    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }
 
+    #[inline(always)]
     fn one(&self, element: &'a [T::Unit]) -> bool {
         // An element without a value compares whatever units it holds, and
         // the scan of the list drops its answer.

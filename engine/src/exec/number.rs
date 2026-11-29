@@ -40,60 +40,72 @@ pub(crate) struct Greater;
 pub(crate) struct GreaterEqual;
 
 impl Order for Equal {
+    #[inline(always)]
     fn lanes<T: Number>(left: Simd<T, 64>, right: Simd<T, 64>) -> u64 {
         T::eq_lanes(left, right)
     }
 
+    #[inline(always)]
     fn one<T: PartialOrd>(left: T, right: T) -> bool {
         left == right
     }
 }
 
 impl Order for NotEqual {
+    #[inline(always)]
     fn lanes<T: Number>(left: Simd<T, 64>, right: Simd<T, 64>) -> u64 {
         !T::eq_lanes(left, right)
     }
 
+    #[inline(always)]
     fn one<T: PartialOrd>(left: T, right: T) -> bool {
         left != right
     }
 }
 
 impl Order for Less {
+    #[inline(always)]
     fn lanes<T: Number>(left: Simd<T, 64>, right: Simd<T, 64>) -> u64 {
         T::lt_lanes(left, right)
     }
 
+    #[inline(always)]
     fn one<T: PartialOrd>(left: T, right: T) -> bool {
         left < right
     }
 }
 
 impl Order for LessEqual {
+    #[inline(always)]
     fn lanes<T: Number>(left: Simd<T, 64>, right: Simd<T, 64>) -> u64 {
         !T::lt_lanes(right, left)
     }
 
+    #[inline(always)]
     fn one<T: PartialOrd>(left: T, right: T) -> bool {
         left <= right
     }
 }
 
 impl Order for Greater {
+    #[inline(always)]
     fn lanes<T: Number>(left: Simd<T, 64>, right: Simd<T, 64>) -> u64 {
         T::lt_lanes(right, left)
     }
 
+    #[inline(always)]
     fn one<T: PartialOrd>(left: T, right: T) -> bool {
         left > right
     }
 }
 
 impl Order for GreaterEqual {
+    #[inline(always)]
     fn lanes<T: Number>(left: Simd<T, 64>, right: Simd<T, 64>) -> u64 {
         !T::lt_lanes(left, right)
     }
 
+    #[inline(always)]
     fn one<T: PartialOrd>(left: T, right: T) -> bool {
         left >= right
     }
@@ -144,10 +156,12 @@ struct AgainstLiteral<T, O> {
 }
 
 impl<T: Number, O: Order> Test<Strided<'_, T>> for AgainstLiteral<T, O> {
+    #[inline(always)]
     fn lanes(&self, values: Simd<T, 64>) -> u64 {
         O::lanes(values, Simd::splat(self.literal))
     }
 
+    #[inline(always)]
     fn one(&self, value: T) -> bool {
         O::one(value, self.literal)
     }
@@ -161,10 +175,12 @@ struct AgainstFloat<O> {
 }
 
 impl<T: Number, O: Order> Test<Strided<'_, T>> for AgainstFloat<O> {
+    #[inline(always)]
     fn lanes(&self, values: Simd<T, 64>) -> u64 {
         O::lanes(T::convert_lanes::<f64>(values), Simd::splat(self.literal))
     }
 
+    #[inline(always)]
     fn one(&self, value: T) -> bool {
         O::one(value.convert::<f64>(), self.literal)
     }
@@ -330,6 +346,7 @@ const fn wider(l: usize, r: usize) -> Common {
 /// negative and the other value is a `u64`. The negative value is below the
 /// `u64`, whatever the two values are. `signed_left` says whether the signed
 /// value is `left`.
+#[inline(always)]
 fn negative_side<O: Order>(signed_left: bool) -> bool {
     // Only the order of the two values matters, so any two values in that
     // order give the answer. `false < true`, so `false` stands in for the
@@ -349,6 +366,7 @@ struct Columns<L, R, O> {
 }
 
 impl<L: Number, R: Number, O: Order> Test<Pair<'_, L, R>> for Columns<L, R, O> {
+    #[inline(always)]
     fn lanes(&self, (left, right): (Simd<L, 64>, Simd<R, 64>)) -> u64 {
         // `const` makes the compiler evaluate `common` once per pair of types,
         // so in each compiled loop the other arms are dead code that the
@@ -391,6 +409,7 @@ impl<L: Number, R: Number, O: Order> Test<Pair<'_, L, R>> for Columns<L, R, O> {
         }
     }
 
+    #[inline(always)]
     fn one(&self, (left, right): (L, R)) -> bool {
         // The same choice as `lanes`, for one pair of values. `pack` uses
         // this for the rows after the last full group of 64, and for columns
@@ -423,6 +442,7 @@ impl<L: Number, R: Number, O: Order> Test<Pair<'_, L, R>> for Columns<L, R, O> {
 
 /// Converts 64 values of `L` and 64 values of `R` to `C`, compares them
 /// pairwise with `O`, and returns one bit per pair.
+#[inline(always)]
 fn in_type<C: Number, L: Number, R: Number, O: Order>(
     left: Simd<L, 64>,
     right: Simd<R, 64>,
@@ -471,11 +491,13 @@ impl<L: Number, R: Number> EqualsNumber<L, R> {
 impl<L: Number, R: Number> Test<Strided<'_, R>> for EqualsNumber<L, R> {
     // Each pair compares in the type that `common` picks for the needle's
     // type and the elements' type, as `x == y` on two number fields does.
+    #[inline(always)]
     fn lanes(&self, elements: Simd<R, 64>) -> u64 {
         let pairs = Columns::<L, R, Equal> { order: PhantomData };
         pairs.lanes((Simd::splat(self.needle), elements))
     }
 
+    #[inline(always)]
     fn one(&self, element: R) -> bool {
         let pairs = Columns::<L, R, Equal> { order: PhantomData };
         pairs.one((self.needle, element))
