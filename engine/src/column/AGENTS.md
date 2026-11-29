@@ -10,9 +10,10 @@ The elements of all records are one column of their own, or each record is a
 column of its own. The executor uses three things from here. `Column::present`
 gives one bit per row saying whether the row has a value. `Instructions::pack`
 runs the loop that asks a question of each row of a chunk, such as `x > 5`, and
-writes one bit per answer. Both run at the SIMD level that bind detected, the
-highest that the CPU has. `Level::detect` finds that level, and `with_level!`
-hands the value of the level's type to the code it wraps.
+writes one bit per answer. Both run at the SIMD level that `Program::bind`
+detected, the highest that the CPU has. `Level::detect` finds that level.
+`level.rs` defines a type for each level, and `with_level!` hands the code it
+wraps a value of that type.
 
 **Map**:
 
