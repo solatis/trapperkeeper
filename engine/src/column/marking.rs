@@ -243,8 +243,10 @@ impl<L: SimdElement, R: SimdElement> Source for Pair<'_, L, R> {
 // `pack` uses `lanes` where it can and `one` elsewhere, so both methods must
 // give the same answer for the same row. The column tests check this by
 // running both over the same data, with values one, two and three positions
-// apart. The executor's comparisons are allowed to differ on rows without a
-// value, because the executor throws away the result of those rows.
+// apart. They run the copy of the SIMD level that the CPU of the test run
+// has, so no test runs the copies below that level. The executor's
+// comparisons are allowed to differ on rows without a value, because the
+// executor throws away the result of those rows.
 pub(crate) trait Test<S: Source> {
     /// Answers for 64 rows at once and returns one bit per row, row `i` in
     /// bit `i`.
