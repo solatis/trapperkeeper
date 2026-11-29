@@ -289,7 +289,7 @@ impl Needle {
     }
 }
 
-/// What a list search compares each element with, and the SIMD level at
+/// Holds what a list search compares each element with, and the SIMD level at
 /// which its loops run.
 struct ElementSearch<I> {
     needle: Needle,
