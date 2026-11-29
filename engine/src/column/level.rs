@@ -9,8 +9,9 @@
 
 use super::marking::{Present, Source, Test, pack};
 
-/// A SIMD level as a value of a type. Holding such a value proves that this
-/// CPU has the level's features, and only `Level::detect` makes one.
+/// Implemented by one zero-sized type per SIMD level. Holding a value of such
+/// a type proves that this CPU has the level's features, and only
+/// `Level::detect` makes one.
 // `Send` and `Sync` let a boxed loop that holds the value be shared between
 // threads, and `'static` lets `Bound` keep that loop, which borrows nothing.
 pub(crate) trait Instructions: Copy + Send + Sync + 'static {
@@ -73,6 +74,9 @@ macro_rules! levels {
         $(
             #[$cfg:meta]
             $detect:ident {
+                // Each feature is a string token of its own, because
+                // `is_x86_feature_detected!` accepts only a literal name. The
+                // same tokens write the `#[target_feature]` of the wrapper.
                 $($level:ident: [$($feature:tt),*];)*
             }
         )*
@@ -86,7 +90,8 @@ macro_rules! levels {
         //    value of it.
         // 2. It writes the `Instructions` impl of each type. The baseline
         //    runs `pack` as the build compiled it, and every other level runs
-        //    its wrapper.
+        //    its wrapper. The baseline has no row and no wrapper, because
+        //    `#[target_feature(enable = "")]` does not compile.
         // 3. It writes the wrapper of each level above the baseline, with one
         //    `#[target_feature]` per feature of the level, so the inlined
         //    `pack` is compiled with those features.
@@ -97,8 +102,8 @@ macro_rules! levels {
         //    `highest_level` picks.
 
         // 1. the types
-        /// The level of the default CPU of the target, which every CPU of the
-        /// target runs.
+        /// Runs on every CPU of the target, with the features of the target's
+        /// default CPU only.
         #[derive(Debug, Clone, Copy)]
         pub(crate) struct Baseline(());
 
@@ -146,7 +151,7 @@ macro_rules! levels {
         $(levels!(@wrappers #[$cfg] [] $($level: [$($feature),*];)*);)*
 
         // 4. the enum and `with_level!`
-        /// The SIMD level that bind detected, holding the value of the
+        /// The SIMD level that `Level::detect` found, holding the value of that
         /// level's type.
         #[derive(Debug, Clone, Copy)]
         pub(crate) enum Level {
