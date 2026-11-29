@@ -39,7 +39,8 @@ executor knows no rule text.
   searches a text for a substring and a list for an element.
 - A literal converts to the type of the column it is compared with, once, at
   bind.
-- Bind detects the SIMD level of the CPU once and binds every step at it.
+- Bind detects the SIMD level of the CPU once, and binds every step and the
+  presence pass of every field at it. `run` makes no check of the CPU.
 
 **Why**:
 

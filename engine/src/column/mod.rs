@@ -14,10 +14,10 @@ use std::fmt;
 pub use layout::{AnyOffsets, Fixed, Offset, Offsets, Storage};
 pub(crate) use level::{Instructions, Level, with_level};
 pub use list::{AnySized, List, Lists, PerRecord, Scalar, Shape, SizedLists};
-use marking::ZeroByte;
 pub use marking::{
-    CHUNK_ROWS, CHUNK_WORDS, Float, Marking, Present, clear_nan, present_all, present_from_bits,
+    CHUNK_ROWS, CHUNK_WORDS, Float, Marking, Present, present_all, present_from_bits,
 };
+use marking::{NotNan, ZeroByte};
 pub(crate) use marking::{Pair, Test};
 pub use text::{INLINE, Piece, Text, Texts, Unit, Units, Utf8, View, Views};
 pub(crate) use text::{TextRowPair, TextRows, with_texts};
@@ -154,15 +154,22 @@ impl<'a> Column<'a> {
     }
 
     /// Writes into `out` one bit per row in `start .. start + rows`, set
-    /// where the row has a value. Bit `i` of `out` is row `start + i`, and the
-    /// bits from `rows` on are 0. A float row holding NaN counts as having no
-    /// value.
+    /// where the row has a value, and runs at `level`. Bit `i` of `out` is
+    /// row `start + i`, and the bits from `rows` on are 0. A float row holding
+    /// NaN counts as having no value. `Bound::run` calls it for every field
+    /// through the presence pass that bind holds.
     ///
     /// # Panics
     ///
     /// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past the
     /// column.
-    pub fn present(&self, start: usize, rows: usize, out: &mut Present) {
+    pub(crate) fn present<I: Instructions>(
+        &self,
+        level: I,
+        start: usize,
+        rows: usize,
+        out: &mut Present,
+    ) {
         // The marking loops check the chunk against their own length, but
         // `present_all` has no length to check, so this assertion covers
         // that case.
@@ -179,16 +186,16 @@ impl<'a> Column<'a> {
         match marking {
             Marking::Never => present_all(rows, out),
             Marking::Bitmap(bits) => present_from_bits(*bits, start, rows, out),
-            Marking::ByteMask(mask) => present_from_mask(*mask, start, rows, out),
+            Marking::ByteMask(mask) => present_from_mask_at(level, *mask, start, rows, out),
         }
         // A NaN counts as no value in every source (ADR-0005). The marking
         // loop above writes the whole bitmap, so the NaN pass must run after
         // it and only clear bits.
         if let Kind::Floats(values, _) = &self.kind {
             match values {
-                Floats::F16(v) => clear_nan(*v, start, rows, out),
-                Floats::F32(v) => clear_nan(*v, start, rows, out),
-                Floats::F64(v) => clear_nan(*v, start, rows, out),
+                Floats::F16(v) => clear_nan_at(level, *v, start, rows, out),
+                Floats::F32(v) => clear_nan_at(level, *v, start, rows, out),
+                Floats::F64(v) => clear_nan_at(level, *v, start, rows, out),
             }
         }
     }
@@ -216,6 +223,50 @@ pub(crate) fn present_from_mask_at<I: Instructions>(
     out: &mut Present,
 ) {
     level.pack(mask, start, rows, out, &ZeroByte);
+}
+
+/// Clears in `out` the bit of every row of the chunk whose float is a NaN,
+/// because a NaN is a null (ADR-0005). Bit `i` of `out` is row `start + i` of
+/// the column, and the bits from `rows` on become 0. The loop of the column's
+/// marking writes `out` first, and this pass runs after it. Runs at the SIMD
+/// level of this CPU.
+///
+/// # Panics
+///
+/// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past
+/// `values`.
+pub fn clear_nan<T: Float>(values: Strided<'_, T>, start: usize, rows: usize, out: &mut Present) {
+    with_level!(Level::detect(), |level| clear_nan_at(
+        level, values, start, rows, out
+    ));
+}
+
+/// Runs `clear_nan` at `level`.
+pub(crate) fn clear_nan_at<I: Instructions, T: Float>(
+    level: I,
+    values: Strided<'_, T>,
+    start: usize,
+    rows: usize,
+    out: &mut Present,
+) {
+    let mut not_nan = [0; CHUNK_WORDS];
+    match T::to_floats(values) {
+        Floats::F16(v) => {
+            // `NotNan` tests an `f16` through its bits, so the run is read
+            // as `u16`.
+            // SAFETY: a `u16` has the size and the alignment of an `f16`,
+            // and every bit pattern is a valid `u16`.
+            let bits = unsafe { v.cast::<u16>() };
+            level.pack(bits, start, rows, &mut not_nan, &NotNan);
+        }
+        Floats::F32(v) => level.pack(v, start, rows, &mut not_nan, &NotNan),
+        Floats::F64(v) => level.pack(v, start, rows, &mut not_nan, &NotNan),
+    }
+    // The pass only clears bits, so a row that the marking counts as missing
+    // stays missing.
+    for (word, keep) in out.iter_mut().zip(not_nan) {
+        *word &= keep;
+    }
 }
 
 /// The row count of a column of `values` values whose marking covers

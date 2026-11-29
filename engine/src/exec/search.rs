@@ -480,12 +480,17 @@ fn number_type(c: &Column<'_>) -> NumberType {
 }
 
 /// Searches the rows `range` of the element column `elements` with `test`,
-/// and returns whether an element matched and whether an element is a null.
+/// with the presence pass at `level`, and returns whether an element matched and whether an element is a null.
 /// It reads the range in parts of up to `CHUNK_ROWS` elements and stops after
 /// the part with the first match. The null answer then covers only the
 /// elements up to the end of that part, which does not matter, because a
 /// match decides the search on its own.
-fn scan(elements: &Column<'_>, range: Range<usize>, test: &ElementTest<'_>) -> (bool, bool) {
+fn scan<I: Instructions>(
+    level: I,
+    elements: &Column<'_>,
+    range: Range<usize>,
+    test: &ElementTest<'_>,
+) -> (bool, bool) {
     // A list may hold more elements than a chunk has rows.
     let (mut hit, mut null) = (false, false);
     let mut at = range.start;
@@ -493,7 +498,7 @@ fn scan(elements: &Column<'_>, range: Range<usize>, test: &ElementTest<'_>) -> (
         let rows = (range.end - at).min(CHUNK_ROWS);
         let (mut present, mut all, mut equal) =
             ([0; CHUNK_WORDS], [0; CHUNK_WORDS], [0; CHUNK_WORDS]);
-        elements.present(at, rows, &mut present);
+        elements.present(level, at, rows, &mut present);
         present_all(rows, &mut all);
         test(at, rows, &mut equal);
         null |= present != all;
@@ -604,7 +609,7 @@ fn for_each_record<'c, I: Instructions>(
             for row in 0..rows {
                 let record = p.get(start + row);
                 let test = element_test(search, cols, start + row, record);
-                mark(row, scan(record, 0..record.rows(), &test));
+                mark(row, scan(search.level, record, 0..record.rows(), &test));
             }
         }
     }
@@ -630,10 +635,10 @@ fn shared<'a, I: Instructions, L: Lists<'a, Record = Range<usize>>>(
     for row in 0..rows {
         let range = layout.get(start + row);
         if let Some(test) = &once {
-            mark(row, scan(elements, range, test));
+            mark(row, scan(search.level, elements, range, test));
         } else {
             let test = element_test(search, cols, start + row, elements);
-            mark(row, scan(elements, range, &test));
+            mark(row, scan(search.level, elements, range, &test));
         }
     }
 }

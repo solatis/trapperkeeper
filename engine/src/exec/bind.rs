@@ -43,6 +43,9 @@ pub struct Bound {
     // For each rule: its id and the slot that holds its result, copied from
     // the program.
     pub(super) rules: Vec<(Uuid, usize)>,
+    // The presence pass at the level of the bind, which `run` calls for
+    // every field.
+    pub(super) presence: PresenceLoop,
 }
 
 /// The type of a field's column, which decides how bind compiles each step
@@ -110,6 +113,11 @@ pub(crate) type ChunkLoop =
 pub(crate) type SearchLoop =
     Box<dyn Fn(&[Option<Column<'_>>], usize, usize, &mut Present, &mut Present) + Send + Sync>;
 
+/// The presence pass of a field's column. A call gets the column, the first
+/// row `start` of a chunk and the chunk's row count `rows`. It writes one bit
+/// per row of the chunk, set where the row has a value.
+pub(crate) type PresenceLoop = Box<dyn Fn(&Column<'_>, usize, usize, &mut Present) + Send + Sync>;
+
 /// The error of `bind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindError {
@@ -158,7 +166,8 @@ impl Program {
         with_level!(Level::detect(), |level| self.bind_at(level, columns))
     }
 
-    /// Binds every step at `level`. Fails as `bind` does.
+    /// Binds every step and the presence pass at `level`. Fails as `bind`
+    /// does.
     fn bind_at<I: Instructions>(
         &self,
         level: I,
@@ -181,6 +190,7 @@ impl Program {
             types,
             steps,
             rules: self.rules().to_vec(),
+            presence: Box::new(move |c, start, rows, out| c.present(level, start, rows, out)),
         })
     }
 }

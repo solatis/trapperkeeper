@@ -6,7 +6,7 @@ use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::SimdFloat;
 use std::simd::{Simd, SimdElement};
 
-use super::values::{Bits, Number, Strided};
+use super::values::{Bits, Floats, Number, Strided};
 
 /// Rows in one chunk, at most. The executor works on a column in chunks of
 /// this size, which ADR-0035 sets. No measurement has fixed the number yet.
@@ -327,7 +327,7 @@ fn set_if(out: &mut Present, row: usize, on: bool) {
 }
 
 /// The test of a float: the value is not a NaN, so the row keeps its value.
-struct NotNan;
+pub(crate) struct NotNan;
 
 impl Test<Strided<'_, f32>> for NotNan {
     #[inline(always)]
@@ -379,14 +379,13 @@ impl Test<Strided<'_, u16>> for NotNan {
 }
 
 mod sealed {
-    use super::{Present, Strided};
+    use super::{Floats, Strided};
 
     /// The part of `Float` that only this crate can see. Other crates can
     /// use `Float` but cannot implement it for their own types.
     pub trait Sealed: Copy + Sized {
-        /// Writes into `out` one bit per row of the chunk, set where the
-        /// value is not a NaN.
-        fn not_nan(values: Strided<'_, Self>, start: usize, rows: usize, out: &mut Present);
+        /// Wraps a run of this type in its case of `Floats`.
+        fn to_floats(values: Strided<'_, Self>) -> Floats<'_>;
     }
 }
 
@@ -396,45 +395,23 @@ mod sealed {
 pub trait Float: Number + sealed::Sealed {}
 
 impl sealed::Sealed for f16 {
-    fn not_nan(values: Strided<'_, Self>, start: usize, rows: usize, out: &mut Present) {
-        // SAFETY: a `u16` has the size and the alignment of an `f16`, and
-        // every bit pattern is a valid `u16`.
-        let bits = unsafe { values.cast::<u16>() };
-        pack(bits, start, rows, out, &NotNan);
+    fn to_floats(values: Strided<'_, Self>) -> Floats<'_> {
+        Floats::F16(values)
     }
 }
 
 impl sealed::Sealed for f32 {
-    fn not_nan(values: Strided<'_, Self>, start: usize, rows: usize, out: &mut Present) {
-        pack(values, start, rows, out, &NotNan);
+    fn to_floats(values: Strided<'_, Self>) -> Floats<'_> {
+        Floats::F32(values)
     }
 }
 
 impl sealed::Sealed for f64 {
-    fn not_nan(values: Strided<'_, Self>, start: usize, rows: usize, out: &mut Present) {
-        pack(values, start, rows, out, &NotNan);
+    fn to_floats(values: Strided<'_, Self>) -> Floats<'_> {
+        Floats::F64(values)
     }
 }
 
 impl Float for f16 {}
 impl Float for f32 {}
 impl Float for f64 {}
-
-/// Clears in `out` the bit of every row of the chunk whose float is a NaN,
-/// because a NaN is a null (ADR-0005). Bit `i` of `out` is row `start + i` of
-/// the column, and the bits from `rows` on become 0. The loop of the column's
-/// marking writes `out` first, and this pass runs after it.
-///
-/// # Panics
-///
-/// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past
-/// `values`.
-pub fn clear_nan<T: Float>(values: Strided<'_, T>, start: usize, rows: usize, out: &mut Present) {
-    let mut not_nan = [0; CHUNK_WORDS];
-    T::not_nan(values, start, rows, &mut not_nan);
-    // The pass only clears bits, so a row that the marking counts as missing
-    // stays missing.
-    for (word, keep) in out.iter_mut().zip(not_nan) {
-        *word &= keep;
-    }
-}

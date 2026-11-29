@@ -52,8 +52,9 @@ impl Bound {
         // 1. Check that each column has the type that bind saw and `rows`
         //    rows. The loops read a column's memory as that type, so a wrong
         //    type would read garbage.
-        // 2. For each chunk, compute once per field which rows have a value.
-        //    Every step that reads the field uses this bitmap.
+        // 2. For each chunk, compute once per field which rows have a value,
+        //    with the presence pass at the SIMD level of the bind. Every step
+        //    that reads the field uses this bitmap.
         // 3. Run the steps from first to last. A step reads the bitmaps of its
         //    fields or the results of earlier steps, and its own result goes
         //    into `results` at the index of its slot.
@@ -86,7 +87,7 @@ impl Bound {
             let chunk = (rows - start).min(CHUNK_ROWS);
             for (out, c) in present.iter_mut().zip(columns) {
                 match c {
-                    Some(c) => c.present(start, chunk, out),
+                    Some(c) => (self.presence)(c, start, chunk, out),
                     // A field without a column has no value on any row.
                     None => out.fill(0),
                 }
