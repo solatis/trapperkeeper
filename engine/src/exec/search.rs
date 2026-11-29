@@ -134,6 +134,7 @@ impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for ContainsTex
 
 /// Returns whether `needle` occurs in `haystack`, unit for unit. The empty
 /// needle occurs in every text, as `"" in s` is true in Python.
+#[inline(always)]
 fn contains_units(haystack: &[u32], needle: &[u32]) -> bool {
     // `windows` panics on a width of 0, so the empty needle returns first.
     needle.is_empty() || haystack.windows(needle.len()).any(|w| w == needle)
@@ -200,6 +201,7 @@ where
 }
 
 /// Returns the UTF-8 text `bytes` as a `str`.
+#[inline(always)]
 fn utf8(bytes: &[u8]) -> &str {
     // Every text layout whose units are bytes holds UTF-8 in every row, so
     // the check passes. It keeps the loop free of `unsafe`, which
@@ -209,6 +211,7 @@ fn utf8(bytes: &[u8]) -> &str {
 
 /// Decodes the UTF-8 text `bytes` into `units`, one unit per character, and
 /// returns them.
+#[inline(always)]
 fn decoded<'u>(bytes: &[u8], units: &'u mut Vec<u32>) -> &'u [u32] {
     units.clear();
     units.extend(utf8(bytes).chars().map(u32::from));

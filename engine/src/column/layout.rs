@@ -33,6 +33,7 @@ impl Offset for i32 {
         clippy::cast_sign_loss,
         reason = "the caller knows the offset is not negative"
     )]
+    #[inline(always)]
     fn index(self) -> usize {
         // The caller of `Offsets::new` promised that every offset fits a
         // `usize`, so the cast loses nothing.
@@ -50,6 +51,7 @@ impl Offset for i64 {
         clippy::cast_possible_truncation,
         reason = "the caller knows the offset fits a usize"
     )]
+    #[inline(always)]
     fn index(self) -> usize {
         // The caller of `Offsets::new` promised that every offset fits a
         // `usize`, so the cast loses nothing.
@@ -62,6 +64,7 @@ impl Offset for i64 {
 }
 
 impl Offset for u32 {
+    #[inline(always)]
     fn index(self) -> usize {
         // The caller of `Offsets::new` promised that every offset fits a
         // `usize`, which a `u32` fails only where a `usize` has 16 bits.
@@ -78,6 +81,7 @@ impl Offset for u64 {
         clippy::cast_possible_truncation,
         reason = "the caller knows the offset fits a usize"
     )]
+    #[inline(always)]
     fn index(self) -> usize {
         // The caller of `Offsets::new` promised that every offset fits a
         // `usize`, so the cast loses nothing.
@@ -160,6 +164,7 @@ impl<'a, O: Offset, S: Storage> Offsets<'a, O, S> {
 
     /// What the rows point into.
     #[must_use]
+    #[inline(always)]
     pub fn storage(&self) -> S {
         self.storage
     }
@@ -286,6 +291,7 @@ impl<S: Storage> Fixed<S> {
 
     /// What the rows point into.
     #[must_use]
+    #[inline(always)]
     pub fn storage(&self) -> S {
         self.storage
     }

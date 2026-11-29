@@ -96,6 +96,7 @@ impl<'a, O: Offset> Texts<'a> for Offsets<'a, O, Utf8<'a>> {
         Offsets::len(self)
     }
 
+    #[inline(always)]
     fn get(&self, row: usize) -> &'a [u8] {
         let range = self.range(row);
         // SAFETY: the contract of `Offsets::new` keeps every range of a row
@@ -168,11 +169,13 @@ impl View {
     }
 
     /// The length of the text in bytes.
+    #[inline(always)]
     fn len(&self) -> usize {
         self.len as usize
     }
 
     /// The buffer number and the offset of a long text.
+    #[inline(always)]
     fn place(&self) -> (usize, usize) {
         // Bytes 4 to 7 of `rest` are the buffer number and bytes 8 to 11 the
         // offset, after the first four bytes of the text.
@@ -242,6 +245,7 @@ impl<'a> Texts<'a> for Views<'a> {
         self.views.len()
     }
 
+    #[inline(always)]
     fn get(&self, row: usize) -> &'a [u8] {
         let view = &self.views[row];
         let len = view.len();
@@ -309,6 +313,7 @@ impl<'a> Piece<'a> {
     }
 
     /// The bytes of the text.
+    #[inline(always)]
     fn bytes(&self) -> &'a [u8] {
         // SAFETY: every piece keeps the promise of `from_raw`: a constructor
         // made it, or foreign code wrote it under the contract of
@@ -327,6 +332,7 @@ impl<'a> Texts<'a> for Strided<'a, Piece<'a>> {
         Strided::len(self)
     }
 
+    #[inline(always)]
     fn get(&self, row: usize) -> &'a [u8] {
         Strided::get(self, row).bytes()
     }
@@ -389,6 +395,7 @@ impl Storage for Units<'_, u32> {
 }
 
 /// The text of a cell: the cell without its trailing zero units.
+#[inline(always)]
 fn trim<U: Unit>(cell: &[U]) -> &[U] {
     // The text ends after the last unit that is not zero, so a cell of zeros
     // alone is the empty text. A text that itself ends in a zero unit loses
@@ -415,6 +422,7 @@ where
         Fixed::len(self)
     }
 
+    #[inline(always)]
     fn get(&self, row: usize) -> &'a [U] {
         let range = self.range(row);
         // SAFETY: `Fixed::new` refuses a layout whose last row reaches past the

@@ -56,9 +56,9 @@ writes one bit per answer. Both run at one SIMD level of the CPU. `Level` and
   may start.
 - A value of a level type exists only where `Level::detect` found the level's
   features on this CPU, and every wrapper of `pack` relies on it to be sound.
-- Every helper between `pack` and a SIMD instruction or a comparison of
-  numbers is `#[inline(always)]`, because a helper left out of line compiles
-  with the features of the default target CPU.
+- Every helper between `pack` and a SIMD instruction or the comparison of a
+  row is `#[inline(always)]`, because a helper left out of line compiles with
+  the features of the default target CPU.
 - A new layout or loop gets a property in `engine/tests/column.rs` that builds
   it from generated data and reads the data back. The property runs under
   Miri in the nightly workflow `miri.yml`.

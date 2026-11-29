@@ -40,28 +40,34 @@ pub(super) enum Form<'a> {
 }
 
 impl Encoded for u8 {
+    #[inline(always)]
     fn of(literal: &TextLiteral) -> &[Self] {
         literal.utf8()
     }
 
+    #[inline(always)]
     fn form(units: &[Self]) -> Form<'_> {
         Form::Utf8(units)
     }
 
+    #[inline(always)]
     fn pick<'s>(utf8: &'s [Box<[u8]>], _: &'s [Box<[u32]>]) -> &'s [Box<[Self]>] {
         utf8
     }
 }
 
 impl Encoded for u32 {
+    #[inline(always)]
     fn of(literal: &TextLiteral) -> &[Self] {
         literal.utf32()
     }
 
+    #[inline(always)]
     fn form(units: &[Self]) -> Form<'_> {
         Form::Utf32(units)
     }
 
+    #[inline(always)]
     fn pick<'s>(_: &'s [Box<[u8]>], utf32: &'s [Box<[u32]>]) -> &'s [Box<[Self]>] {
         utf32
     }
@@ -161,6 +167,7 @@ pub(super) fn fields_equal<I: Instructions>(
 
 /// Returns whether two texts hold the same characters, in whatever
 /// encodings they come.
+#[inline(always)]
 pub(super) fn same_text(left: Form<'_>, right: Form<'_>) -> bool {
     match (left, right) {
         // Within one encoding, two texts are equal when their units are.
@@ -176,6 +183,7 @@ pub(super) fn same_text(left: Form<'_>, right: Form<'_>) -> bool {
 
 /// Returns whether the UTF-8 text `bytes` holds the code points `units`, in
 /// order.
+#[inline(always)]
 fn same_code_points(bytes: &[u8], units: &[u32]) -> bool {
     // Every text layout whose units are bytes holds UTF-8 in every row, also
     // in a row without a value (`Texts`), so the decode cannot fail. The
