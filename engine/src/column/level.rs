@@ -4,8 +4,8 @@
 //! A build targets the default CPU of its architecture. Each level above that
 //! baseline adds target features that newer CPUs have. `pack` and every
 //! helper it calls inline into one wrapper per level, and the wrapper is
-//! compiled with the features of its level. Bind detects the level once, so
-//! the run of a batch tests no feature of the CPU.
+//! compiled with the features of its level. `Program::bind` detects the level
+//! once, so the run of a batch tests no feature of the CPU.
 
 use super::marking::{Present, Source, Test, pack};
 
