@@ -157,8 +157,8 @@ impl<'a> Column<'a> {
     /// where the row has a value, and runs at `level`. Bit `i` of `out` is
     /// row `start + i`, and the bits from `rows` on are 0. A float row holding
     /// NaN counts as having no value. `Bound::run` calls it for every field,
-    /// and a list search for the column of the elements, at the level that
-    /// `Program::bind` detected.
+    /// and a list search calls it for the column of the elements, at the level
+    /// that `Program::bind` detected.
     ///
     /// # Panics
     ///
@@ -210,8 +210,13 @@ impl<'a> Column<'a> {
 /// # Panics
 ///
 /// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past `mask`.
-// The column tests call this form, so it stays public.
+// The presence functions that run at a level live here and not in
+// `marking.rs`, because `level.rs` uses `marking.rs`, and a dependency
+// between two modules points one way.
+// The column tests call this form, so it is public.
 pub fn present_from_mask(mask: Strided<'_, u8>, start: usize, rows: usize, out: &mut Present) {
+    // std caches each feature test after the first, so detecting the level on
+    // each call costs a few loads.
     with_level!(Level::detect(), |level| present_from_mask_at(
         level, mask, start, rows, out
     ));
@@ -239,7 +244,7 @@ pub(crate) fn present_from_mask_at<I: Instructions>(
 ///
 /// Panics when `rows` is above `CHUNK_ROWS` or the chunk reaches past
 /// `values`.
-// The column tests call this form, so it stays public.
+// The column tests call this form, so it is public.
 pub fn clear_nan<T: Float>(values: Strided<'_, T>, start: usize, rows: usize, out: &mut Present) {
     with_level!(Level::detect(), |level| clear_nan_at(
         level, values, start, rows, out
