@@ -11,8 +11,8 @@ use super::marking::{Present, Source, Test, pack};
 
 /// A SIMD level as a value of a type. Holding such a value proves that this
 /// CPU has the level's features, and only `Level::detect` makes one.
-// `Send`, `Sync` and `'static` let a compiled loop that holds the value be
-// boxed and shared between threads, as `sealed::Number` allows for a literal.
+// `Send`, `Sync` and `'static` let a boxed loop that holds the value be
+// shared between threads.
 pub(crate) trait Instructions: Copy + Send + Sync + 'static {
     /// Runs `pack` as it is compiled for this level.
     fn pack<S: Source, X: Test<S>>(
@@ -66,6 +66,9 @@ macro_rules! levels {
         levels!(@wrappers #[$cfg] [$($before)* $($feature)*] $($rest)*);
     };
     (
+        // The table starts with a `$` token, and the `with_level!` written
+        // below uses it for its own variables. A `$` typed in this body would
+        // refer to the variables of `levels!` instead.
         $d:tt
         $(
             #[$cfg:meta]
@@ -159,6 +162,8 @@ macro_rules! levels {
         /// `match` with one arm per level, and each arm compiles `body` with
         /// `l` bound to that level's value. A loop that is generic over
         /// `Instructions` thus gets one compiled copy per level.
+        // `column/mod.rs` re-exports `Level`, so the arms name it by that path
+        // from any module.
         macro_rules! with_level {
             ($d level:expr, |$d l:ident| $d body:expr) => {
                 match $d level {
@@ -176,6 +181,8 @@ macro_rules! levels {
         impl Level {
             /// Returns the highest level whose features this CPU has.
             pub(crate) fn detect() -> Self {
+                // `true` starts the chain of `&&`, so the repetition writes one
+                // expression for a row whatever the number of its features.
                 let has_row: &[bool] = &[$($(
                     #[$cfg]
                     (true $(&& std::arch::$detect!($feature))*),
