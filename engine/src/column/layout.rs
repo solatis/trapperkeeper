@@ -2,6 +2,10 @@
 //! to a row, and is generic over what the elements are, so that list columns
 //! can use the same layouts. The elements of a text column are its bytes, or
 //! the 32-bit units of numpy's `U` cells.
+//!
+//! A helper that a loop runs for each row, or for each group of 64 rows, is
+//! `#[inline(always)]`. It then compiles into the copy of the loop for each
+//! SIMD level, which `level.rs` describes.
 
 use std::ops::Range;
 
