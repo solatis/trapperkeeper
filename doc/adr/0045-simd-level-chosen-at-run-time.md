@@ -24,39 +24,45 @@ compiles each loop once per SIMD level (owner, 2026-11-29). The levels are:
 - on amd64, the baseline, `x86-64-v3`, `x86-64-v4`, and `x86-64-v4` with
   AVX-512 FP16;
 - on Linux and Windows aarch64, the baseline and `fp16`;
-- on macOS aarch64, the baseline alone, because the build already turns on
-  `fp16` there.
+- on macOS aarch64, the baseline alone, because the default CPU of that
+  target already has `fp16`.
 
-Bind detects the highest level of the CPU once, and binds every step and the
-presence pass of every field at that level (owner, 2026-11-29). The run of a
-batch checks no feature of the CPU. A step that reads no `f16` gains nothing
-from a lower level, because every loop compiles at every level anyway.
+Bind detects the highest level of the CPU once (owner, 2026-11-29). It binds
+every step of the program at that level, and also the presence pass of every
+field, which marks the rows where the field has a value. The run of a batch
+checks no feature of the CPU. Every loop compiles at every level, so binding a
+step that reads no `f16` at the highest level costs nothing.
 
-The loops stay on `std::simd` with 64 lanes, so one compare still gives one
-word of a chunk's bitmap. A macro of the engine writes, from one table, the
-type of each level, its wrapper of `pack` with the level's target features,
-and its test of the CPU.
+The loops use `std::simd` with 64 lanes, so one compare gives one word of a
+chunk's bitmap. The engine's macro `levels!` reads one table and writes, for
+each level, its type, its test of the CPU, and a wrapper that compiles `pack`
+with the level's target features. `pack` is the loop that asks a question of
+each row of a chunk.
 
 ## Rejected alternatives
 
 `x86-64-v3` as the target of every amd64 build, because the engine would not
 run on an older amd64 CPU.
 
-The baseline and `x86-64-v3` alone, and the list of levels without the FP16
-copies, because they leave AVX-512 or the native `f16` compare unused on the
+We rejected a list of only the baseline and `x86-64-v3`, and a list without
+the FP16 levels. Each leaves AVX-512 or the native `f16` compare unused on the
 CPUs that have them (owner, 2026-11-29).
 
 The FP16 level only for the steps that read an `f16` column, because it needs
-a test per step and misses a list of `f16` elements (owner, 2026-11-29).
+a test per step (owner, 2026-11-29). A list search also reads `f16` values
+from the elements of a list column, which a test of the step's field types
+does not see.
 
-The presence pass at the baseline, or dispatched on each call from a cached
-level, because the NaN pass of every float column then runs without the wide
-registers (owner, 2026-11-29).
+The presence pass at the baseline, because the pass that clears the NaN rows
+of every float column then runs without the wide registers (owner,
+2026-11-29). A presence pass that picks its copy on each call from a cached
+level, because one choice at bind is simpler (owner, 2026-11-29).
 
 Tests that force each level the CPU has, through a crate-private override,
 because the owner wants no test hook (owner, 2026-11-29).
 
-fearless_simd, because it has no `f16` vectors and stops at 512-bit vectors.
+fearless_simd, because it has no `f16` vectors and stops at 512-bit vectors,
+while a loop holds 64 lanes of values up to 64 bits wide.
 The `multiversion` crate, because it dispatches on every call, gives the
 caller no way to make the choice, and needs a `--cfg` in `RUSTFLAGS` for
 AVX-512 on Skylake-SP and Cascade Lake.
@@ -66,8 +72,9 @@ AVX-512 on Skylake-SP and Cascade Lake.
 The engine runs on every amd64 CPU. An amd64 build holds every loop four
 times, which costs compile time and binary size.
 
-Each CI runner tests the copy that its own CPU picks. The baseline copy, and
-likely the FP16 copies, run in no CI job.
+Each CI runner tests the copy that its own CPU picks. The baseline copy runs
+in no CI job. The FP16 copies run only on a runner whose CPU has the FP16
+features, and no runner is known to have them.
 
 A `RUSTFLAGS` in the shell needs no target CPU.
 
