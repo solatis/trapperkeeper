@@ -43,8 +43,10 @@ pub struct Bound {
     // For each rule: its id and the slot that holds its result, copied from
     // the program.
     pub(super) rules: Vec<(Uuid, usize)>,
-    // The presence pass at the level of the bind, which `run` calls for
-    // every field.
+    // The presence pass, which marks the rows of a chunk where a field has a
+    // value. `run` calls it for every field. It is a boxed closure over the
+    // value of the level's type, so each call runs the copy of the level that
+    // bind detected without a match on `Level`.
     pub(super) presence: PresenceLoop,
 }
 
@@ -503,9 +505,9 @@ fn float_literal<I: Instructions, T: Number>(
     }
 }
 
-/// Builds the step for `x op literal`, where `x` is field `f`, its column
-/// holds the int type `T`, and the literal is the float `x`. Each int
-/// converts to `f64` before the comparison.
+/// Builds the step that compares field `f`, whose column holds the int type
+/// `T`, with the float literal `x` by `op`. Each int converts to `f64` before
+/// the comparison.
 fn widened<I: Instructions, T: Number>(level: I, op: Comparison, f: usize, x: f64) -> BoundStep {
     let chunk: ChunkLoop = with_order!(op, |O| Box::new(
         move |cols: &[Option<Column<'_>>], start: usize, rows: usize, out: &mut Present| {
@@ -531,8 +533,8 @@ pub(super) fn booleans_equal<I: Instructions>(level: I, f: usize, value: bool) -
     )
 }
 
-/// Sets the bit in `out` of each row in `start .. start + rows` where the
-/// boolean field `f` is true.
+/// Writes into `out` one bit per row in `start .. start + rows`, set where the
+/// boolean field `f` is true. Every word of `out` is written.
 fn write_booleans<I: Instructions>(
     level: I,
     cols: &[Option<Column<'_>>],
@@ -549,8 +551,8 @@ fn write_booleans<I: Instructions>(
     write_booleans_of(level, column, start, rows, out);
 }
 
-/// Sets the bit in `out` of each row in `start .. start + rows` where the
-/// boolean column `column` is true.
+/// Writes into `out` one bit per row in `start .. start + rows`, set where the
+/// boolean column `column` is true. Every word of `out` is written.
 pub(super) fn write_booleans_of<I: Instructions>(
     level: I,
     column: &Column<'_>,
