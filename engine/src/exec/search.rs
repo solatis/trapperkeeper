@@ -2,6 +2,10 @@
 //! holds a text, and list search, when `y` holds a list. Bind picks one from
 //! the type of `y` in each schema, so one rule may search a text on one
 //! schema and a list on another.
+//!
+//! A helper that a loop runs for each row, or for each group of 64 rows, is
+//! `#[inline(always)]`. It then compiles into the copy of the loop for each
+//! SIMD level, which `src/column/level.rs` describes.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -25,8 +29,9 @@ use crate::plan::{Constant, Literal, Operand, TextLiteral};
 /// Builds the step of `needle in y`, where `y` is field `haystack` and
 /// `types` holds the column type of each field. The step searches the text or
 /// the elements of `y`, and faults where `y` holds a value that cannot be
-/// searched for the needle. Fails for a needle that is a list field, because
-/// list equality does not exist.
+/// searched for the needle. Its loops run at `level`, the SIMD level that
+/// bind detected. Fails for a needle that is a list field, because list
+/// equality does not exist.
 pub(super) fn bind_search<I: Instructions>(
     level: I,
     needle: &Operand,
@@ -82,7 +87,8 @@ pub(super) fn bind_search<I: Instructions>(
 
 /// Builds the step of `None in y`, where `y` is field `haystack` and its
 /// column has type `t`: true where the list `y` holds a null element, and
-/// false where it holds none or is empty.
+/// false where it holds none or is empty. Its loop runs at `level`, the SIMD
+/// level that bind detected.
 pub(super) fn bind_holds_null<I: Instructions>(
     level: I,
     haystack: usize,
@@ -296,8 +302,9 @@ type ElementTest<'c> = Box<dyn Fn(usize, usize, &mut Present) + 'c>;
 
 /// Returns the test of the element column `elements` against the needle of
 /// `search`. A needle field takes its value from row `row` of `cols`. On a
-/// row where the needle has no value, the test compares whatever its memory
-/// holds, and `StepResult::searched` makes the row unknown.
+/// row where the needle has no value, the test reads whatever the memory of
+/// the needle column holds at that row, and `StepResult::searched` makes the
+/// row unknown.
 fn element_test<'c, I: Instructions>(
     search: &ElementSearch<I>,
     cols: &[Option<Column<'c>>],
@@ -481,7 +488,8 @@ fn number_type(c: &Column<'_>) -> NumberType {
 }
 
 /// Searches the rows `range` of the element column `elements` with `test`,
-/// with the presence pass at `level`, and returns whether an element matched and whether an element is a null.
+/// and returns whether an element matched and whether an element is a null.
+/// The loop that finds the elements with a value runs at `level`.
 /// It reads the range in parts of up to `CHUNK_ROWS` elements and stops after
 /// the part with the first match. The null answer then covers only the
 /// elements up to the end of that part, which does not matter, because a
