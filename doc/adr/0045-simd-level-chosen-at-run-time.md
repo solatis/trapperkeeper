@@ -22,8 +22,8 @@ Every build targets the default CPU of its architecture, and the engine
 compiles each loop once per SIMD level (owner, 2026-11-29). The levels are:
 
 - on amd64, the baseline, `x86-64-v3`, `x86-64-v4`, and `x86-64-v4` with
-  AVX-512 FP16;
-- on Linux and Windows aarch64, the baseline and `fp16`;
+  AVX-512 FP16
+- on Linux and Windows aarch64, the baseline and `fp16`
 - on macOS aarch64, the baseline alone, because the default CPU of that
   target already has `fp16`.
 
