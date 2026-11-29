@@ -200,7 +200,10 @@ macro_rules! levels {
 // The levels above the baseline, from the lowest to the highest, with the
 // features that each adds. The amd64 features are those that rustc turns on
 // for the x86-64 psABI levels and that std can detect, so `lahfsahf` is left
-// out.
+// out. The FP16 levels add the instructions that compare `f16` values without
+// widening them to `f32`.
+// macOS aarch64 has no row, because the build already turns on `fp16` there,
+// so the baseline copy has its instructions.
 levels! {
     $
     #[cfg(target_arch = "x86_64")]
@@ -210,6 +213,11 @@ levels! {
             "bmi2", "f16c", "fma", "lzcnt", "movbe", "xsave"
         ];
         X86V4: ["avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"];
+        X86V4Fp16: ["avx512fp16"];
+    }
+    #[cfg(all(target_arch = "aarch64", not(target_feature = "fp16")))]
+    is_aarch64_feature_detected {
+        Aarch64Fp16: ["fp16"];
     }
 }
 
