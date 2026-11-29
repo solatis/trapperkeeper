@@ -1,6 +1,10 @@
 //! How a column marks the rows that have no value, and the loops that turn a
 //! marking into the bitmap of a chunk. A source says how it marks "no value"
 //! (ADR-0036), and a NaN is no value in every source (ADR-0005).
+//!
+//! A helper that a loop runs for each row, or for each group of 64 rows, is
+//! `#[inline(always)]`. It then compiles into the copy of the loop for each
+//! SIMD level, which `level.rs` describes.
 
 use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::SimdFloat;
@@ -243,8 +247,9 @@ impl<L: SimdElement, R: SimdElement> Source for Pair<'_, L, R> {
 // `pack` uses `lanes` where it can and `one` elsewhere, so both methods must
 // give the same answer for the same row. The column tests check this by
 // running both over the same data, with values one, two and three positions
-// apart. They run the copy of the SIMD level that the CPU of the test run
-// has, so no test runs the copies below that level. The executor's
+// apart. `Level::detect` picks the level of each run of the tests from the
+// CPU that runs them, so no test runs the copies below that level. The
+// executor's
 // comparisons are allowed to differ on rows without a value, because the
 // executor throws away the result of those rows.
 pub(crate) trait Test<S: Source> {
