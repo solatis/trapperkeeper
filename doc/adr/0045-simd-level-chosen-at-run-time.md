@@ -21,8 +21,8 @@ time. Compiled for `x86-64-v3`, it holds `vcvtph2ps` and no call.
 Every build targets the default CPU of its architecture, and the engine
 compiles each loop once per SIMD level (owner, 2026-11-29). The levels are:
 
-- on amd64, the baseline, `x86-64-v3`, `x86-64-v4`, and `x86-64-v4` with
-  AVX-512 FP16
+- on amd64, the baseline, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, and
+  `x86-64-v4` with AVX-512 FP16
 - on Linux and Windows aarch64, the baseline and `fp16`
 - on macOS aarch64, the baseline alone, because the default CPU of that
   target already has `fp16`.
@@ -43,6 +43,12 @@ the CPU, and a wrapper that compiles `pack` with the level's target features.
 
 We rejected `x86-64-v3` as the target of every amd64 build, because the engine
 would then not run on an older amd64 CPU.
+
+We rejected `x86-64-v2` as the target of every amd64 build, because it brings
+back a target CPU in `.cargo/config.toml`, which a `RUSTFLAGS` in the shell
+replaces (owner, 2026-11-29). `x86-64-v2` is a level at run time instead. On
+rustc 1.102.0-nightly of 2026-11-25, its SSE4.1 and SSE4.2 cut a compare of 64
+`i64` lanes from 427 instructions to 138.
 
 We rejected a list of only the baseline and `x86-64-v3`, and a list without
 the FP16 levels. Each leaves AVX-512 or the native `f16` compare unused on the
@@ -70,7 +76,7 @@ AVX-512 on Skylake-SP and Cascade Lake.
 
 ## Consequences
 
-The engine runs on every amd64 CPU. An amd64 build holds every loop four
+The engine runs on every amd64 CPU. An amd64 build holds every loop five
 times, which costs compile time and binary size.
 
 Each CI runner tests the copy that its own CPU picks, so a copy below that

@@ -220,10 +220,8 @@ levels! {
     $
     #[cfg(target_arch = "x86_64")]
     is_x86_feature_detected {
-        X86V3: [
-            "sse3", "ssse3", "sse4.1", "sse4.2", "popcnt", "cmpxchg16b", "avx", "avx2", "bmi1",
-            "bmi2", "f16c", "fma", "lzcnt", "movbe", "xsave"
-        ];
+        X86V2: ["sse3", "ssse3", "sse4.1", "sse4.2", "popcnt", "cmpxchg16b"];
+        X86V3: ["avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "lzcnt", "movbe", "xsave"];
         X86V4: ["avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"];
         X86V4Fp16: ["avx512fp16"];
     }
