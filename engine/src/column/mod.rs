@@ -156,8 +156,8 @@ impl<'a> Column<'a> {
     /// Writes into `out` one bit per row in `start .. start + rows`, set
     /// where the row has a value, and runs at `level`. Bit `i` of `out` is
     /// row `start + i`, and the bits from `rows` on are 0. A float row holding
-    /// NaN counts as having no value. `Bound::run` calls it for every field
-    /// through the presence pass that bind holds.
+    /// NaN counts as having no value. `Bound::run` calls it for every field,
+    /// at the level that `Program::bind` detected.
     ///
     /// # Panics
     ///
@@ -203,7 +203,8 @@ impl<'a> Column<'a> {
 
 /// Writes the bitmap of the rows `start .. start + rows` of a byte mask into
 /// `out`: a row has a value where its byte is zero. Runs at the SIMD level of
-/// this CPU.
+/// this CPU, which it detects on each call. The executor runs
+/// `present_from_mask_at` at the level of the bind instead.
 ///
 /// # Panics
 ///
@@ -229,7 +230,8 @@ pub(crate) fn present_from_mask_at<I: Instructions>(
 /// because a NaN is a null (ADR-0005). Bit `i` of `out` is row `start + i` of
 /// the column, and the bits from `rows` on become 0. The loop of the column's
 /// marking writes `out` first, and this pass runs after it. Runs at the SIMD
-/// level of this CPU.
+/// level of this CPU, which it detects on each call. The executor runs
+/// `clear_nan_at` at the level of the bind instead.
 ///
 /// # Panics
 ///
@@ -250,6 +252,9 @@ pub(crate) fn clear_nan_at<I: Instructions, T: Float>(
     out: &mut Present,
 ) {
     let mut not_nan = [0; CHUNK_WORDS];
+    // `Float` is public, and a method of it cannot name the crate-private
+    // `Instructions`, so the NaN test of each float type is picked here from
+    // the case of `Floats`.
     match T::to_floats(values) {
         Floats::F16(v) => {
             // `NotNan` tests an `f16` through its bits, so the run is read
