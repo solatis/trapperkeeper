@@ -11,8 +11,8 @@ use super::marking::{Present, Source, Test, pack};
 
 /// A SIMD level as a value of a type. Holding such a value proves that this
 /// CPU has the level's features, and only `Level::detect` makes one.
-// `Send`, `Sync` and `'static` let a boxed loop that holds the value be
-// shared between threads.
+// `Send` and `Sync` let a boxed loop that holds the value be shared between
+// threads, and `'static` lets `Bound` keep that loop, which borrows nothing.
 pub(crate) trait Instructions: Copy + Send + Sync + 'static {
     /// Runs `pack` as it is compiled for this level.
     fn pack<S: Source, X: Test<S>>(
