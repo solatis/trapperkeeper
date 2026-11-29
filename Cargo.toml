@@ -28,11 +28,11 @@ pedantic = { level = "deny", priority = -1 }
 # Every `unsafe` block states why it is sound. The lint is in clippy's
 # restriction group, which neither group above turns on (ADR-0011).
 undocumented_unsafe_blocks = "deny"
-# The engine compiles each SIMD loop once per SIMD level of the CPU, each copy
-# in a function with the target features of its level. A helper that such a
-# loop runs for each row, or for each group of 64 rows, is `#[inline(always)]`,
-# because a helper left out of line compiles with the features of the default
-# target CPU.
+# The engine compiles each SIMD loop once per SIMD level of the target, each
+# copy in a function with the target features of its level. A helper that such
+# a loop runs for each row, or for each group of 64 rows, is
+# `#[inline(always)]`, because a helper left out of line compiles with the
+# features of the default target CPU.
 inline_always = "allow"
 
 # Each Argon2id hash runs over 64 MiB in three passes. The login check, the
