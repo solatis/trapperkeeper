@@ -158,6 +158,7 @@ impl<'a, O: Offset, S: Storage> Offsets<'a, O, S> {
     ///
     /// Panics when `row` is not below `len`.
     #[must_use]
+    #[inline(always)]
     pub fn range(&self, row: usize) -> Range<usize> {
         self.offsets[row].index()..self.offsets[row + 1].index()
     }
@@ -281,6 +282,7 @@ impl<S: Storage> Fixed<S> {
     ///
     /// Panics when `row` is not below `len`.
     #[must_use]
+    #[inline(always)]
     pub fn range(&self, row: usize) -> Range<usize> {
         assert!(row < self.len, "row {row} of a layout of {}", self.len);
         // `new` checked that the end of the last row fits a `usize`, so

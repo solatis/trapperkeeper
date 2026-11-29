@@ -84,7 +84,6 @@ impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for AgainstText
     // A text source has no lanes, because `TextRows` tells `pack` that its
     // rows do not lie next to each other, so `pack` reads every row through
     // `one`.
-    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }
@@ -134,7 +133,6 @@ where
     R: Texts<'a, Unit: Encoded + 'a>,
 {
     // As for `AgainstText`, `pack` reads every row through `one`.
-    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }
@@ -215,7 +213,6 @@ pub(super) struct EqualsText<'n> {
 
 impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for EqualsText<'_> {
     // As for `AgainstText`, `pack` reads every row through `one`.
-    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }

@@ -503,7 +503,6 @@ impl<'a, T: Texts<'a, Unit: 'a>> Source for TextRows<'a, T> {
         false
     }
 
-    #[inline(always)]
     fn lanes(&self, _: usize) {
         unreachable!("`pack` loads 64 rows only from a contiguous source")
     }
@@ -543,7 +542,6 @@ impl<'a, L: Texts<'a, Unit: 'a>, R: Texts<'a, Unit: 'a>> Source for TextRowPair<
         false
     }
 
-    #[inline(always)]
     fn lanes(&self, _: usize) {
         unreachable!("`pack` loads 64 rows only from a contiguous source")
     }

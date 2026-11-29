@@ -271,7 +271,6 @@ impl TextSet {
 
 impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for TextSet {
     // As for `AgainstText` in `text.rs`, `pack` reads every row through `one`.
-    #[inline(always)]
     fn lanes(&self, (): ()) -> u64 {
         unreachable!("a text source is never contiguous")
     }
