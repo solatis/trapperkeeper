@@ -6,6 +6,10 @@
 //! column's units as they are. Two columns of the same encoding compare their
 //! units too. A UTF-8 column and a UTF-32 column compare code points, which
 //! decodes the UTF-8 side of each row.
+//!
+//! A helper that a loop runs for each row, or for each group of 64 rows, is
+//! `#[inline(always)]`. It then compiles into the copy of the loop for each
+//! SIMD level, which `src/column/level.rs` describes.
 
 use std::sync::Arc;
 
@@ -98,7 +102,8 @@ impl<'a, T: Texts<'a, Unit: Encoded + 'a>> Test<TextRows<'a, T>> for AgainstText
 }
 
 /// Builds the loop that marks the rows where text field `f` equals
-/// `literal`, or differs from it when `equal` is false.
+/// `literal`, or differs from it when `equal` is false. The loop runs at
+/// `level`, the SIMD level that bind detected.
 pub(super) fn equals_literal<I: Instructions>(
     level: I,
     f: usize,
@@ -144,7 +149,8 @@ where
 }
 
 /// Builds the loop that marks the rows where text fields `l` and `r` are
-/// equal, or differ when `equal` is false.
+/// equal, or differ when `equal` is false. The loop runs at `level`, the SIMD
+/// level that bind detected.
 pub(super) fn fields_equal<I: Instructions>(
     level: I,
     l: usize,
