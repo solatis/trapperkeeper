@@ -93,8 +93,9 @@ writes one bit per answer. Both run at one SIMD level of the CPU. `Level` and
   unknown, the null of a boolean:
   `doc/adr/0005-one-vocabulary-for-failure-behavior.md`.
 - The loops over values that lie one after the other use `std::simd`:
-  `doc/adr/0035-vectorized-evaluation-with-a-planner.md`. Every amd64 build
-  targets `x86-64-v3`: `doc/adr/0045-amd64-targets-x86-64-v3.md`.
+  `doc/adr/0035-vectorized-evaluation-with-a-planner.md`.
+- Each loop compiles once per SIMD level, and bind picks the copy:
+  `doc/adr/0045-simd-level-chosen-at-run-time.md`.
 - A NaN is a null in every source, so every float column gets a NaN pass after
   its marking: `doc/adr/0005-one-vocabulary-for-failure-behavior.md`.
 

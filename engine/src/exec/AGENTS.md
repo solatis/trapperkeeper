@@ -50,6 +50,8 @@ executor knows no rule text.
   text compares with a UTF-32 text: `doc/adr/0041-the-rule-language.md`.
 - Nulls, NaNs and faults: `doc/adr/0005-one-vocabulary-for-failure-behavior.md`.
 - Why substring search uses `regex`: `engine/Cargo.toml`.
+- The SIMD levels and the choice of level at bind:
+  `doc/adr/0045-simd-level-chosen-at-run-time.md`.
 - The three outcomes of a record: `doc/adr/0006-conformance-fixtures-are-the-evaluation-spec.md`.
 
 **How to**:

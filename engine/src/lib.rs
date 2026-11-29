@@ -14,16 +14,6 @@
 // ADR-0035 names this feature.
 #![feature(portable_simd)]
 
-// `.cargo/config.toml` builds for x86-64-v3 on amd64 (ADR-0045), but a
-// RUSTFLAGS set in the environment replaces that setting. The build would
-// then quietly use SSE2 instead of AVX2 in every loop, so it fails here
-// instead.
-#[cfg(all(
-    target_arch = "x86_64",
-    not(all(target_feature = "avx2", target_feature = "f16c"))
-))]
-compile_error!("amd64 builds target x86-64-v3: add `-C target-cpu=x86-64-v3` to RUSTFLAGS");
-
 // The crate root exports nothing of `column`, because its names, such as
 // `Strided`, are general and read better as `column::Strided`.
 pub mod column;
