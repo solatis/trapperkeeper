@@ -330,7 +330,7 @@
     ]
   },
   {
-    "note": "`a == b` compares two text fields by their characters, also two texts that share their first 12 bytes, which a view holds inline, and differ after them.",
+    "note": "`a == b` compares two text fields by their characters, also two texts that share their first 12 bytes, which an Arrow string view holds inline, and differ after them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
