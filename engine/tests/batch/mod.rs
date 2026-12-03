@@ -69,30 +69,41 @@ pub fn int_as(i: i64, w: Width) -> f64 {
     }
 }
 
-/// The values of one field. A buffer of numbers or of byte booleans holds
-/// `step` values per row, and row `r` is the value at index `r * step`.
+/// The elements of a list field, of one type.
 #[derive(Debug, Clone)]
-pub enum Values {
-    I8(Vec<i8>),
-    I16(Vec<i16>),
-    I32(Vec<i32>),
-    I64(Vec<i64>),
-    U8(Vec<u8>),
-    U16(Vec<u16>),
-    U32(Vec<u32>),
-    U64(Vec<u64>),
-    F16(Vec<f16>),
-    F32(Vec<f32>),
-    F64(Vec<f64>),
-    // One byte per value, where a byte that is not zero is true.
-    BoolBytes(Vec<u8>),
-    // The booleans, and the bytes that hold them one bit per row.
-    BoolBits(Vec<bool>, Vec<u8>),
-    // The texts, and their buffers in one layout.
-    Text(Vec<String>, TextLayout, TextBuffers),
-    // A list field holds its positions in four offset types, which would make
-    // every variant as large as this one.
-    List(Box<ListValues>),
+pub enum Elements {
+    Ints(Vec<i64>),
+    Floats(Vec<f64>),
+    // One byte per element, where a byte that is not zero is true.
+    Bools(Vec<u8>),
+    // The texts, and their bytes end to end with the offsets of each text,
+    // which an offsets layout of the elements reads.
+    Texts(Vec<String>, Vec<u8>, Vec<u32>),
+}
+
+impl Elements {
+    /// Builds the elements at `indexes`, in that order.
+    fn pick(&self, indexes: &[usize]) -> Self {
+        match self {
+            Self::Ints(v) => Self::Ints(indexes.iter().map(|&i| v[i]).collect()),
+            Self::Floats(v) => Self::Floats(indexes.iter().map(|&i| v[i]).collect()),
+            Self::Bools(v) => Self::Bools(indexes.iter().map(|&i| v[i]).collect()),
+            Self::Texts(texts, ..) => texts_elements(indexes.iter().map(|&i| texts[i].clone())),
+        }
+    }
+}
+
+/// Builds the text elements of `texts`, with their bytes end to end.
+pub fn texts_elements(texts: impl IntoIterator<Item = String>) -> Elements {
+    let texts: Vec<String> = texts.into_iter().collect();
+    let bytes: Vec<u8> = texts.concat().into_bytes();
+    let ends = std::iter::once(0)
+        .chain(texts.iter().scan(0, |end, t| {
+            *end += u32::try_from(t.len()).expect("a short text");
+            Some(*end)
+        }))
+        .collect();
+    Elements::Texts(texts, bytes, ends)
 }
 
 /// How a list field lays out its records: in one element column with offsets,
@@ -158,43 +169,6 @@ pub struct ListValues {
     ends: OffsetSets,
     sized: (OffsetSets, OffsetSets),
     layout: ListLayout,
-}
-
-/// The elements of a list field, of one type.
-#[derive(Debug, Clone)]
-pub enum Elements {
-    Ints(Vec<i64>),
-    Floats(Vec<f64>),
-    // One byte per element, where a byte that is not zero is true.
-    Bools(Vec<u8>),
-    // The texts, and their bytes end to end with the offsets of each text,
-    // which an offsets layout of the elements reads.
-    Texts(Vec<String>, Vec<u8>, Vec<u32>),
-}
-
-impl Elements {
-    /// Builds the elements at `indexes`, in that order.
-    fn pick(&self, indexes: &[usize]) -> Self {
-        match self {
-            Self::Ints(v) => Self::Ints(indexes.iter().map(|&i| v[i]).collect()),
-            Self::Floats(v) => Self::Floats(indexes.iter().map(|&i| v[i]).collect()),
-            Self::Bools(v) => Self::Bools(indexes.iter().map(|&i| v[i]).collect()),
-            Self::Texts(texts, ..) => texts_elements(indexes.iter().map(|&i| texts[i].clone())),
-        }
-    }
-}
-
-/// Builds the text elements of `texts`, with their bytes end to end.
-pub fn texts_elements(texts: impl IntoIterator<Item = String>) -> Elements {
-    let texts: Vec<String> = texts.into_iter().collect();
-    let bytes: Vec<u8> = texts.concat().into_bytes();
-    let ends = std::iter::once(0)
-        .chain(texts.iter().scan(0, |end, t| {
-            *end += u32::try_from(t.len()).expect("a short text");
-            Some(*end)
-        }))
-        .collect();
-    Elements::Texts(texts, bytes, ends)
 }
 
 impl ListValues {
@@ -393,6 +367,32 @@ impl ListValues {
         let elements = self.elements.pick(&range.clone().collect::<Vec<_>>());
         Self::new(&elements, &present, &[range.len()], self.layout)
     }
+}
+
+/// The values of one field. A buffer of numbers or of byte booleans holds
+/// `step` values per row, and row `r` is the value at index `r * step`.
+#[derive(Debug, Clone)]
+pub enum Values {
+    I8(Vec<i8>),
+    I16(Vec<i16>),
+    I32(Vec<i32>),
+    I64(Vec<i64>),
+    U8(Vec<u8>),
+    U16(Vec<u16>),
+    U32(Vec<u32>),
+    U64(Vec<u64>),
+    F16(Vec<f16>),
+    F32(Vec<f32>),
+    F64(Vec<f64>),
+    // One byte per value, where a byte that is not zero is true.
+    BoolBytes(Vec<u8>),
+    // The booleans, and the bytes that hold them one bit per row.
+    BoolBits(Vec<bool>, Vec<u8>),
+    // The texts, and their buffers in one layout.
+    Text(Vec<String>, TextLayout, TextBuffers),
+    // A list field holds its positions in four offset types, which would make
+    // every variant as large as this one.
+    List(Box<ListValues>),
 }
 
 /// The borrowed buffers of a field whose column borrows parts that the field

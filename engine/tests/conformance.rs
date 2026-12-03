@@ -10,15 +10,15 @@
 mod batch;
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use proptest::collection::vec;
 use proptest::prelude::*;
 use serde::Deserialize;
 use serde_json::{Map, Value as JsonValue, json};
-use trapperkeeper_engine::exec::{BindError, Fault, Outcome};
+use trapperkeeper_engine::exec::{BindError, Fault, Outcome, Outcomes};
 use trapperkeeper_engine::plan::{Unsupported, plan};
 use trapperkeeper_engine::{Expr, Rule, Segment, validate};
 use uuid::Uuid;
@@ -31,37 +31,6 @@ use common::{OffsetType, TextBuffers, TextLayout, column_text, observing, packed
 
 /// The directory of the fixture files, beside the engine's directory.
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../conformance");
-
-/// One entry of a fixture file: what it pins, the rule, and its records.
-#[derive(Debug, Deserialize)]
-// A misspelled property fails the file and is not read as absent (ADR-0006).
-#[serde(deny_unknown_fields)]
-struct Entry {
-    note: String,
-    rule: Rule,
-    records: Vec<Record>,
-}
-
-/// A record of an entry: its fields and the outcome it expects.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Record {
-    values: Map<String, JsonValue>,
-    outcome: FixtureOutcome,
-}
-
-/// The outcome of a record in its fixture form, as a fixture writes it in
-/// JSON and as the runner reports what the engine gave: `"matched"`,
-/// `"not matched"` or `{"fault": "unordered"}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-enum FixtureOutcome {
-    #[serde(rename = "matched")]
-    Matched,
-    #[serde(rename = "not matched")]
-    NotMatched,
-    #[serde(rename = "fault")]
-    Fault(FaultName),
-}
 
 /// The name of a fault in a fixture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -84,6 +53,19 @@ impl From<Fault> for FaultName {
     }
 }
 
+/// The outcome of a record in its fixture form, as a fixture writes it in
+/// JSON and as the runner reports what the engine gave: `"matched"`,
+/// `"not matched"` or `{"fault": "unordered"}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+enum FixtureOutcome {
+    #[serde(rename = "matched")]
+    Matched,
+    #[serde(rename = "not matched")]
+    NotMatched,
+    #[serde(rename = "fault")]
+    Fault(FaultName),
+}
+
 impl From<Outcome> for FixtureOutcome {
     fn from(o: Outcome) -> Self {
         match o {
@@ -94,9 +76,27 @@ impl From<Outcome> for FixtureOutcome {
     }
 }
 
-/// The type of the values of a field, which a column holds one of.
+/// A record of an entry: its fields and the outcome it expects.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    values: Map<String, JsonValue>,
+    outcome: FixtureOutcome,
+}
+
+/// One entry of a fixture file: what it pins, the rule, and its records.
+#[derive(Debug, Deserialize)]
+// A misspelled property fails the file and is not read as absent (ADR-0006).
+#[serde(deny_unknown_fields)]
+struct Entry {
+    note: String,
+    rule: Rule,
+    records: Vec<Record>,
+}
+
+/// The type of the values of a field, of which a column holds one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
+enum ValueType {
     Int,
     Float,
     Bool,
@@ -104,8 +104,8 @@ enum Kind {
     List,
 }
 
-impl Kind {
-    /// Returns the kind of `v`, or `None` for a null.
+impl ValueType {
+    /// Returns the type of `v`, or `None` for a null.
     fn of(v: &Value) -> Option<Self> {
         match v {
             Value::Int(_) => Some(Self::Int),
@@ -118,32 +118,42 @@ impl Kind {
     }
 }
 
-/// Why the runner refused an entry or a field. A refused entry fails the
-/// suite, because a fixture that does not run specifies nothing.
+/// Why the runner refused an entry or a field, with the value that caused
+/// it. A refused entry fails the suite, because a fixture that does not run
+/// specifies nothing.
 #[derive(Debug)]
 enum Refusal {
     NoRecords,
     Invalid(trapperkeeper_engine::Error),
-    Sampled,
-    Scoped,
+    Sampled(f64),
+    Scoped(BTreeMap<String, String>),
     Unplanned(Unsupported),
     Unbound(BindError),
     IndexPath(Vec<Segment>),
     ScalarOnPath {
         field: Vec<Segment>,
+        value: JsonValue,
     },
     ObjectValue {
         field: Vec<Segment>,
+        value: JsonValue,
     },
     NestedList {
         field: Vec<Segment>,
+        value: JsonValue,
     },
     Mixed {
         field: Vec<Segment>,
-        kinds: Vec<Kind>,
+        types: Vec<ValueType>,
     },
     NoIntType {
         field: Vec<Segment>,
+        smallest: i128,
+        largest: i128,
+    },
+    ElementOutsideI64 {
+        field: Vec<Segment>,
+        element: i128,
     },
 }
 
@@ -152,20 +162,35 @@ impl fmt::Display for Refusal {
         match self {
             Self::NoRecords => write!(f, "the entry has no records"),
             Self::Invalid(e) => write!(f, "validation refuses the rule: {e:?}"),
-            Self::Sampled => write!(f, "the rule has a sample rate below 1"),
-            Self::Scoped => write!(f, "the rule has scope tags"),
+            Self::Sampled(rate) => write!(f, "the rule has the sample rate {rate}, below 1"),
+            Self::Scoped(tags) => write!(f, "the rule has the scope tags {tags:?}"),
             Self::Unplanned(e) => write!(f, "the planner refuses the rule: {e}"),
             Self::Unbound(e) => write!(f, "bind refuses the rule: {e}"),
             Self::IndexPath(p) => write!(f, "the path {p:?} holds an index"),
-            Self::ScalarOnPath { field } => {
-                write!(f, "the path {field:?} meets a value that is no object")
+            Self::ScalarOnPath { field, value } => {
+                write!(f, "the path {field:?} meets {value}, which is no object")
             }
-            Self::ObjectValue { field } => write!(f, "the field {field:?} holds an object"),
-            Self::NestedList { field } => write!(f, "the field {field:?} holds a list of lists"),
-            Self::Mixed { field, kinds } => {
-                write!(f, "the field {field:?} holds values of the types {kinds:?}")
+            Self::ObjectValue { field, value } => {
+                write!(f, "the field {field:?} holds the object {value}")
             }
-            Self::NoIntType { field } => write!(f, "no int type holds the ints of {field:?}"),
+            Self::NestedList { field, value } => {
+                write!(f, "the field {field:?} holds the list of lists {value}")
+            }
+            Self::Mixed { field, types } => {
+                write!(f, "the field {field:?} holds values of the types {types:?}")
+            }
+            Self::NoIntType {
+                field,
+                smallest,
+                largest,
+            } => write!(
+                f,
+                "no int type holds the ints of {field:?}, from {smallest} to {largest}"
+            ),
+            Self::ElementOutsideI64 { field, element } => write!(
+                f,
+                "the field {field:?} holds the element {element}, which the `i64` element column cannot hold"
+            ),
         }
     }
 }
@@ -202,6 +227,7 @@ fn value_at<'a>(
             _ => {
                 return Err(Refusal::ScalarOnPath {
                     field: path.to_vec(),
+                    value: value.clone(),
                 });
             }
         };
@@ -231,6 +257,7 @@ fn parse_value(json: &JsonValue, field: &[Segment]) -> Result<Value, Refusal> {
                 .map(|item| match item {
                     JsonValue::Array(_) | JsonValue::Object(_) => Err(Refusal::NestedList {
                         field: field.to_vec(),
+                        value: json.clone(),
                     }),
                     scalar => parse_value(scalar, field),
                 })
@@ -239,6 +266,7 @@ fn parse_value(json: &JsonValue, field: &[Segment]) -> Result<Value, Refusal> {
         JsonValue::Object(_) => {
             return Err(Refusal::ObjectValue {
                 field: field.to_vec(),
+                value: json.clone(),
             });
         }
     })
@@ -261,6 +289,23 @@ fn field_values(records: &[Record], path: &[Segment]) -> Result<Option<Vec<Value
         .map(|v| v.map_or(Ok(Value::Null), |v| parse_value(v, path)))
         .collect::<Result<_, _>>()
         .map(Some)
+}
+
+/// Returns the one type of `values`, or `None` when every value is a null.
+/// Returns a refusal when two types occur, as `1` and `"a"` do, or `1` and
+/// `2.5`, because a column holds either ints or floats.
+fn one_type<'v>(
+    values: impl IntoIterator<Item = &'v Value>,
+    field: &[Segment],
+) -> Result<Option<ValueType>, Refusal> {
+    let types: BTreeSet<ValueType> = values.into_iter().filter_map(ValueType::of).collect();
+    if types.len() > 1 {
+        return Err(Refusal::Mixed {
+            field: field.to_vec(),
+            types: types.into_iter().collect(),
+        });
+    }
+    Ok(types.first().copied())
 }
 
 /// Returns every marking that can say which records have a value. `Never`
@@ -306,9 +351,34 @@ fn int_columns(ints: &[Option<i128>]) -> Vec<Values> {
 /// Returns the number literals of the expression `e`, the `Int` and `Float`
 /// nodes, in the order of the tree.
 fn number_literals(e: &Expr) -> Vec<Expr> {
+    // The match names every kind of node without a wildcard, so a new kind
+    // stops the runner from compiling until the runner reads its literals.
     match e {
         Expr::Int(_) | Expr::Float(_) => vec![e.clone()],
-        Expr::Not(x) | Expr::IsNone(x) | Expr::IsNotNone(x) => number_literals(x),
+        Expr::None | Expr::Bool(_) | Expr::Text(_) | Expr::Field(_) | Expr::Element { .. } => {
+            Vec::new()
+        }
+        Expr::ReSearch { text, .. }
+        | Expr::ReMatch { text, .. }
+        | Expr::ReFullmatch { text, .. } => number_literals(text),
+        Expr::Not(x)
+        | Expr::IsNone(x)
+        | Expr::IsNotNone(x)
+        | Expr::Neg(x)
+        | Expr::Len(x)
+        | Expr::Upper(x)
+        | Expr::Lower(x)
+        | Expr::Strip(x)
+        | Expr::LStrip(x)
+        | Expr::RStrip(x)
+        | Expr::IsDigit(x)
+        | Expr::IsAlpha(x)
+        | Expr::IsAlnum(x)
+        | Expr::IsSpace(x)
+        | Expr::IsUpper(x)
+        | Expr::IsLower(x)
+        | Expr::IsAscii(x)
+        | Expr::IsInstance { value: x, .. } => number_literals(x),
         Expr::And(items) | Expr::Or(items) | Expr::List(items) => {
             items.iter().flat_map(number_literals).collect()
         }
@@ -319,10 +389,30 @@ fn number_literals(e: &Expr) -> Vec<Expr> {
         | Expr::Gt(l, r)
         | Expr::Ge(l, r)
         | Expr::In(l, r)
-        | Expr::NotIn(l, r) => [number_literals(l), number_literals(r)].concat(),
-        // The other kinds hold no number, or the planner refuses them before
-        // the runner reads the literals.
-        _ => Vec::new(),
+        | Expr::NotIn(l, r)
+        | Expr::Add(l, r)
+        | Expr::Sub(l, r)
+        | Expr::Mul(l, r)
+        | Expr::Div(l, r)
+        | Expr::Mod(l, r)
+        | Expr::StartsWith(l, r)
+        | Expr::EndsWith(l, r)
+        | Expr::Any {
+            list: l, test: r, ..
+        }
+        | Expr::All {
+            list: l, test: r, ..
+        } => [number_literals(l), number_literals(r)].concat(),
+        Expr::If {
+            test,
+            then,
+            otherwise,
+        } => [
+            number_literals(test),
+            number_literals(then),
+            number_literals(otherwise),
+        ]
+        .concat(),
     }
 }
 
@@ -439,31 +529,25 @@ fn list_columns(lists: &[Option<Vec<Value>>], field: &[Segment]) -> Result<Vec<V
         .collect();
     let items: Vec<&Value> = lists.iter().flatten().flatten().collect();
     let present: Vec<bool> = items.iter().map(|v| **v != Value::Null).collect();
-    // The type of the elements comes from the elements that have a value, so
-    // `[1, "a"]`, or `[1]` and `["a"]` in two records, has two types.
-    let kinds: BTreeSet<Kind> = items.iter().filter_map(|v| Kind::of(v)).collect();
-    if kinds.len() > 1 {
-        return Err(Refusal::Mixed {
-            field: field.to_vec(),
-            kinds: kinds.into_iter().collect(),
-        });
-    }
-    let element_sets = match kinds.first() {
-        // The element column holds `i64`, so an element above `i64::MAX`
-        // refuses the field.
-        Some(Kind::Int) => vec![Elements::Ints(
-            items
-                .iter()
-                .map(|v| match v {
-                    Value::Int(i) => i64::try_from(*i).ok(),
-                    _ => Some(0),
-                })
-                .collect::<Option<_>>()
-                .ok_or_else(|| Refusal::NoIntType {
+    let element_sets = match one_type(items.iter().copied(), field)? {
+        Some(ValueType::Int) => {
+            let ints = items.iter().map(|v| match v {
+                Value::Int(i) => *i,
+                _ => 0,
+            });
+            let mut elements = Vec::new();
+            for i in ints {
+                // The element column holds `i64`, so an element above
+                // `i64::MAX` refuses the field.
+                let element = i64::try_from(i).map_err(|_| Refusal::ElementOutsideI64 {
                     field: field.to_vec(),
-                })?,
-        )],
-        Some(Kind::Float) => vec![Elements::Floats(
+                    element: i,
+                })?;
+                elements.push(element);
+            }
+            vec![Elements::Ints(elements)]
+        }
+        Some(ValueType::Float) => vec![Elements::Floats(
             items
                 .iter()
                 .map(|v| match v {
@@ -472,17 +556,17 @@ fn list_columns(lists: &[Option<Vec<Value>>], field: &[Segment]) -> Result<Vec<V
                 })
                 .collect(),
         )],
-        Some(Kind::Bool) => vec![Elements::Bools(
+        Some(ValueType::Bool) => vec![Elements::Bools(
             items
                 .iter()
                 .map(|v| u8::from(matches!(v, Value::Bool(true))))
                 .collect(),
         )],
-        Some(Kind::Text) => vec![texts_elements(items.iter().map(|v| match v {
+        Some(ValueType::Text) => vec![texts_elements(items.iter().map(|v| match v {
             Value::Text(t) => t.clone(),
             _ => String::new(),
         }))],
-        Some(Kind::List) => unreachable!("`parse_value` refuses a list of lists"),
+        Some(ValueType::List) => unreachable!("`parse_value` refuses a list of lists"),
         // No element has a value, so every element type holds them.
         None => vec![
             Elements::Ints(vec![0; items.len()]),
@@ -506,6 +590,10 @@ fn list_columns(lists: &[Option<Vec<Value>>], field: &[Segment]) -> Result<Vec<V
         .collect())
 }
 
+/// The stride of every column that the runner builds. The property tests draw
+/// the other strides.
+const STRIDE: usize = 1;
+
 /// Returns every form of a field whose records hold `values`: each column
 /// type and layout that holds them, with each marking that can express its
 /// nulls. `literals` are the number literals of the rule. Returns a refusal
@@ -515,22 +603,15 @@ fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<F
     // type in each form, and pairs each column with each marking.
     //
     // 1. It finds the type of the values that are not null, and refuses the
-    //    field when two types occur. An int and a float are two types,
-    //    because a column holds either ints or floats.
+    //    field when two types occur.
     // 2. It builds the columns of that type, or of every scalar type when
     //    every value is a null. A null record takes a filler value, which the
     //    marking hides. A field of nulls gets no list column, because two
     //    list fields make bind refuse `==` and a search for a list.
-    // 3. It pairs each column with each marking, with a stride of one.
+    // 3. It pairs each column with each marking.
 
     // 1. find the type
-    let kinds: BTreeSet<Kind> = values.iter().filter_map(Kind::of).collect();
-    if kinds.len() > 1 {
-        return Err(Refusal::Mixed {
-            field: field.to_vec(),
-            kinds: kinds.into_iter().collect(),
-        });
-    }
+    let value_type = one_type(values, field)?;
 
     // 2. build the columns
     let ints = || -> Vec<Option<i128>> {
@@ -569,12 +650,12 @@ fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<F
             })
             .collect()
     };
-    let columns = match kinds.first() {
-        Some(Kind::Int) => int_columns(&ints()),
-        Some(Kind::Float) => float_columns(&floats(), literals),
-        Some(Kind::Bool) => bool_columns(&bools()),
-        Some(Kind::Text) => text_columns(&texts()),
-        Some(Kind::List) => {
+    let columns = match value_type {
+        Some(ValueType::Int) => int_columns(&ints()),
+        Some(ValueType::Float) => float_columns(&floats(), literals),
+        Some(ValueType::Bool) => bool_columns(&bools()),
+        Some(ValueType::Text) => text_columns(&texts()),
+        Some(ValueType::List) => {
             let lists: Vec<Option<Vec<Value>>> = values
                 .iter()
                 .map(|v| match v {
@@ -594,8 +675,11 @@ fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<F
     };
     // A negative int and an int above `i64::MAX` fit no int type.
     if columns.is_empty() {
+        let ints: Vec<i128> = ints().into_iter().flatten().collect();
         return Err(Refusal::NoIntType {
             field: field.to_vec(),
+            smallest: ints.iter().copied().min().unwrap_or_default(),
+            largest: ints.iter().copied().max().unwrap_or_default(),
         });
     }
 
@@ -606,7 +690,7 @@ fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<F
         .flat_map(|c| {
             markings(&present)
                 .into_iter()
-                .map(|m| Field::new(c.clone(), 1, m, present.clone()))
+                .map(|m| Field::new(c.clone(), STRIDE, m, present.clone()))
         })
         .collect())
 }
@@ -631,36 +715,56 @@ fn batches(fields: &[Option<Vec<Field>>], rows: usize) -> Vec<Table> {
         .collect()
 }
 
-/// A record whose outcome differs from the one its entry expects: whether
-/// it ran alone or in the batch, the first form that showed it, and how many
-/// forms showed it.
+/// How a record ran: in the batch with the other records, or alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Run {
+    Batch,
+    Alone,
+}
+
+/// A record whose outcome differs from the one its entry expects: how it ran,
+/// the first form that showed it, and how many forms showed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Mismatch {
     record: usize,
-    alone: bool,
+    run: Run,
     expected: FixtureOutcome,
     got: FixtureOutcome,
     form: String,
-    forms: usize,
+    form_count: usize,
 }
 
 impl fmt::Display for Mismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let run = if self.alone { "alone" } else { "in the batch" };
+        let run = match self.run {
+            Run::Batch => "in the batch",
+            Run::Alone => "alone",
+        };
         write!(
             f,
             "record {} {run}: expected {:?}, got {:?}, first in the form [{}], in {} forms",
-            self.record, self.expected, self.got, self.form, self.forms
+            self.record, self.expected, self.got, self.form, self.form_count
         )
     }
 }
 
+/// Returns the name of an offset type, such as `u32`.
+fn offset_name(t: OffsetType) -> &'static str {
+    match t {
+        OffsetType::I32 => "i32",
+        OffsetType::I64 => "i64",
+        OffsetType::U32 => "u32",
+        OffsetType::U64 => "u64",
+    }
+}
+
 /// Returns a short name of a field's form, such as `u8, bitmap at 3` or
-/// `text Views, byte mask`.
+/// `text views, byte mask`.
 fn form_name(f: &Field) -> String {
-    // The matches name every variant of `Values`, `ListLayout` and `Mark`
-    // without a wildcard, so a new variant stops the runner from compiling
-    // until the runner names it. The builders above still have to build it.
+    // The matches name every variant of `Values`, `TextLayout`, `ListLayout`,
+    // `OffsetType` and `Mark` without a wildcard, so a new variant stops the
+    // runner from compiling until the runner names it. The builders above
+    // still have to build it.
     let values = match &f.values {
         Values::I8(_) => "i8".to_owned(),
         Values::I16(_) => "i16".to_owned(),
@@ -675,10 +779,24 @@ fn form_name(f: &Field) -> String {
         Values::F64(_) => "f64".to_owned(),
         Values::BoolBytes(_) => "boolean bytes".to_owned(),
         Values::BoolBits(..) => "boolean bits".to_owned(),
-        Values::Text(_, layout, _) => format!("text {layout:?}"),
+        Values::Text(_, layout, _) => match layout {
+            TextLayout::Offsets { lead, offset } => {
+                format!("text offsets {} after {lead} bytes", offset_name(*offset))
+            }
+            TextLayout::Views => "text views".to_owned(),
+            TextLayout::Pieces { step } => format!("text pieces {step} apart"),
+            TextLayout::Bytes { slack, step } => {
+                format!("text byte cells {step} apart with slack {slack}")
+            }
+            TextLayout::Utf32 { slack, step } => {
+                format!("text UTF-32 cells {step} apart with slack {slack}")
+            }
+        },
         Values::List(l) => match l.layout() {
-            ListLayout::Offsets(t) => format!("list {:?} with {t:?} offsets", l.scalar()),
-            ListLayout::Sized(t) => format!("list {:?} with {t:?} sizes", l.scalar()),
+            ListLayout::Offsets(t) => {
+                format!("list {:?} with {} offsets", l.scalar(), offset_name(t))
+            }
+            ListLayout::Sized(t) => format!("list {:?} with {} sizes", l.scalar(), offset_name(t)),
             ListLayout::Fixed => format!("list {:?}, fixed", l.scalar()),
             ListLayout::PerRecord => format!("list {:?}, column per record", l.scalar()),
         },
@@ -704,14 +822,48 @@ fn refusal_of(e: &Entry) -> Option<Refusal> {
     // The sample rate and the scope decide whether a rule applies to a
     // record, which happens above evaluation (ADR-0033).
     if e.rule.sample_rate < 1.0 {
-        return Some(Refusal::Sampled);
+        return Some(Refusal::Sampled(e.rule.sample_rate));
     }
-    (!e.rule.scope.is_empty()).then_some(Refusal::Scoped)
+    (!e.rule.scope.is_empty()).then(|| Refusal::Scoped(e.rule.scope.clone()))
+}
+
+/// Compares the outcome of each record with the one it expects, in the batch
+/// `whole` and in `alone`, where `alone[r]` ran record `r` by itself. Returns
+/// one mismatch for each record and run that differs, in the form `form`.
+fn mismatches_of(
+    records: &[Record],
+    whole: &Outcomes,
+    alone: &[Outcomes],
+    form: &str,
+) -> Vec<Mismatch> {
+    records
+        .iter()
+        .enumerate()
+        .flat_map(|(r, record)| {
+            // The batch answers for record `r` at its row, and a batch of one
+            // record answers at row 0.
+            [
+                (Run::Batch, whole.rules()[0].outcome(r)),
+                (Run::Alone, alone[r].rules()[0].outcome(0)),
+            ]
+            .into_iter()
+            .map(move |(run, outcome)| (r, run, FixtureOutcome::from(outcome), record.outcome))
+        })
+        .filter(|(_, _, got, expected)| got != expected)
+        .map(|(record, run, got, expected)| Mismatch {
+            record,
+            run,
+            expected,
+            got,
+            form: form.to_owned(),
+            form_count: 1,
+        })
+        .collect()
 }
 
 /// Merges `raw`, one mismatch per record, run and form, into one mismatch per
-/// record and run, alone or in the batch, in the order of the records. Each
-/// keeps the first form that showed it and counts the forms.
+/// record and run, in the order of the records. Each keeps the first form
+/// that showed it and counts the forms.
 fn merge_mismatches(raw: Vec<Mismatch>) -> Vec<Mismatch> {
     let mut merged: Vec<Mismatch> = Vec::new();
     for m in raw {
@@ -719,13 +871,13 @@ fn merge_mismatches(raw: Vec<Mismatch>) -> Vec<Mismatch> {
         // because ADR-0037 asks both to agree with the fixture.
         match merged
             .iter_mut()
-            .find(|k| k.record == m.record && k.alone == m.alone)
+            .find(|k| k.record == m.record && k.run == m.run)
         {
-            Some(k) => k.forms += 1,
+            Some(k) => k.form_count += 1,
             None => merged.push(m),
         }
     }
-    merged.sort_by_key(|m| (m.record, m.alone));
+    merged.sort_by_key(|m| (m.record, m.run));
     merged
 }
 
@@ -786,28 +938,13 @@ fn check_entry(e: &Entry) -> Result<Vec<Mismatch>, Refusal> {
         let whole = t
             .outcomes(&bound, &order)
             .expect("a batch fits its own bind");
-        for (r, record) in e.records.iter().enumerate() {
-            let alone = t
-                .outcomes_alone(&bound, &order, r)
-                .expect("a record alone fits the bind of its batch");
-            let runs = [
-                (false, whole.rules()[0].outcome(r)),
-                (true, alone.rules()[0].outcome(0)),
-            ];
-            for (alone, outcome) in runs {
-                let got = FixtureOutcome::from(outcome);
-                if got != record.outcome {
-                    raw.push(Mismatch {
-                        record: r,
-                        alone,
-                        expected: record.outcome,
-                        got,
-                        form: form.clone(),
-                        forms: 1,
-                    });
-                }
-            }
-        }
+        let alone: Vec<Outcomes> = (0..e.records.len())
+            .map(|r| {
+                t.outcomes_alone(&bound, &order, r)
+                    .expect("a record alone fits the bind of its batch")
+            })
+            .collect();
+        raw.extend(mismatches_of(&e.records, &whole, &alone, &form));
     }
 
     // 5. merge the mismatches
@@ -841,8 +978,9 @@ fn check_text(name: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Returns the JSON files in `FIXTURES`, sorted by name.
-fn fixture_files() -> Vec<PathBuf> {
+/// Reads the JSON files in `FIXTURES`, sorted by name, and returns the name
+/// and the text of each.
+fn read_fixtures() -> Vec<(String, String)> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(FIXTURES)
         .expect("the fixture directory exists")
         .map(|entry| entry.expect("a readable directory entry").path())
@@ -852,22 +990,25 @@ fn fixture_files() -> Vec<PathBuf> {
     // the same report on every machine.
     files.sort();
     files
+        .iter()
+        .map(|path| {
+            let name = path.file_name().expect("a file has a name");
+            let text = std::fs::read_to_string(path).expect("a readable fixture file");
+            (name.to_string_lossy().into_owned(), text)
+        })
+        .collect()
 }
 
-/// Reads every file in `files`, checks its text with `check_text`, and returns
-/// one line per refusal and mismatch. An empty list gives one line, because a
-/// suite without fixtures checks nothing.
-fn check_suite(files: &[PathBuf]) -> Vec<String> {
+/// Checks the text of every fixture file in `files`, given as pairs of name
+/// and text, and returns one line per refusal and mismatch. An empty list
+/// gives one line, because a suite without fixtures checks nothing.
+fn check_suite(files: &[(String, String)]) -> Vec<String> {
     if files.is_empty() {
         return vec![format!("no fixture file in {FIXTURES}")];
     }
     files
         .iter()
-        .flat_map(|path| {
-            let name = path.file_name().map_or(path.as_path(), Path::new);
-            let text = std::fs::read_to_string(path).expect("a readable fixture file");
-            check_text(&name.to_string_lossy(), &text)
-        })
+        .flat_map(|(name, text)| check_text(name, text))
         .collect()
 }
 
@@ -875,8 +1016,8 @@ fn check_suite(files: &[PathBuf]) -> Vec<String> {
 /// the fixtures use.
 const RULE_ID: Uuid = Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0000);
 
-/// Builds the path of the field `name`.
-fn key(name: &str) -> Vec<Segment> {
+/// Builds the path of the one key `name`.
+fn path_of(name: &str) -> Vec<Segment> {
     vec![Segment::Key(name.into())]
 }
 
@@ -903,16 +1044,16 @@ fn float_value() -> impl Strategy<Value = Value> {
         .prop_map(|x| Value::Float(x, Width::F64))
 }
 
-/// Generates a value of the scalar kind `kind`: an int, a float, a boolean
-/// or a text.
-fn scalar_value(kind: usize) -> BoxedStrategy<Value> {
-    match kind {
-        0 => (-1000i64..1000).prop_map(|i| Value::Int(i.into())).boxed(),
-        1 => float_value().boxed(),
-        2 => any::<bool>().prop_map(Value::Bool).boxed(),
+/// Generates a value of the scalar type `t`.
+fn scalar_value(t: ValueType) -> BoxedStrategy<Value> {
+    match t {
+        ValueType::Int => (-1000i64..1000).prop_map(|i| Value::Int(i.into())).boxed(),
+        ValueType::Float => float_value().boxed(),
+        ValueType::Bool => any::<bool>().prop_map(Value::Bool).boxed(),
         // `column_text` holds no U+0000, so the fixed-width cells are built
         // too.
-        _ => column_text().prop_map(Value::Text).boxed(),
+        ValueType::Text => column_text().prop_map(Value::Text).boxed(),
+        ValueType::List => unreachable!("a list holds scalars"),
     }
 }
 
@@ -935,15 +1076,21 @@ fn field_of_one_type() -> impl Strategy<Value = Vec<Value>> {
     .prop_map(Value::Int);
     // The lists of a field share one element type, which the field draws
     // once.
-    let lists = (0usize..4).prop_flat_map(|kind| {
-        let list = vec(nullable(scalar_value(kind)), 0..4).prop_map(Value::List);
+    let element_type = proptest::sample::select(vec![
+        ValueType::Int,
+        ValueType::Float,
+        ValueType::Bool,
+        ValueType::Text,
+    ]);
+    let lists = element_type.prop_flat_map(|t| {
+        let list = vec(nullable(scalar_value(t)), 0..4).prop_map(Value::List);
         vec(nullable(list), 0..40)
     });
     prop_oneof![
         vec(nullable(int), 0..40),
         vec(nullable(float_value()), 0..40),
-        vec(nullable(scalar_value(2)), 0..40),
-        vec(nullable(scalar_value(3)), 0..40),
+        vec(nullable(scalar_value(ValueType::Bool)), 0..40),
+        vec(nullable(scalar_value(ValueType::Text)), 0..40),
         lists,
     ]
     // A field that holds -1 and `u64::MAX` fits no int type, which the
@@ -981,7 +1128,7 @@ proptest! {
     /// every form they build, as `Field::value` reads the form.
     #[test]
     fn every_form_keeps_the_values_of_its_field(values in field_of_one_type()) {
-        let built = forms(&values, &key("x"), &[]).expect("one type per field");
+        let built = forms(&values, &path_of("x"), &[]).expect("one type per field");
         for form in &built {
             for (r, v) in values.iter().enumerate() {
                 // A form of width `f16` reports its values with that width,
@@ -1009,7 +1156,7 @@ proptest! {
                 (0..n)
                     .map(|k| {
                         let k = i64::try_from(k).expect("a small count");
-                        Field::new(Values::I64(vec![k]), 1, Mark::Never, vec![true])
+                        Field::new(Values::I64(vec![k]), STRIDE, Mark::Never, vec![true])
                     })
                     .collect()
             }))
@@ -1044,7 +1191,7 @@ type EntryRow = (&'static str, Entry, fn(&Refusal) -> bool);
 
 #[test]
 fn a_field_that_no_column_holds_is_refused() {
-    let x = key("x");
+    let x = path_of("x");
     let ab = vec![Segment::Key("a".into()), Segment::Key("b".into())];
     let indexed = vec![Segment::Key("x".into()), Segment::Index(0)];
     // Each row is a name, a path, the records, and whether the refusal is
@@ -1078,7 +1225,7 @@ fn a_field_that_no_column_holds_is_refused() {
             "a list element above i64::MAX",
             &x,
             vec![json!({"x": [9_223_372_036_854_775_808u64]})],
-            |r| matches!(r, Refusal::NoIntType { .. }),
+            |r| matches!(r, Refusal::ElementOutsideI64 { .. }),
         ),
         (
             "elements of two types",
@@ -1133,10 +1280,10 @@ fn an_entry_that_cannot_be_checked_is_refused() {
             |r| matches!(r, Refusal::NoRecords),
         ),
         ("a sample rate of 0.5", one(sampled), |r| {
-            matches!(r, Refusal::Sampled)
+            matches!(r, Refusal::Sampled(_))
         }),
         ("one scope tag", one(scoped), |r| {
-            matches!(r, Refusal::Scoped)
+            matches!(r, Refusal::Scoped(_))
         }),
         ("a nil rule id", one(invalid), |r| {
             matches!(r, Refusal::Invalid(_))
@@ -1195,27 +1342,27 @@ fn an_empty_list_of_fixture_files_fails() {
 
 #[test]
 fn the_mismatches_of_a_record_merge_into_one_per_run() {
-    let raw = |record, alone, form: &str| Mismatch {
+    let raw = |record, run, form: &str| Mismatch {
         record,
-        alone,
+        run,
         expected: FixtureOutcome::Matched,
         got: FixtureOutcome::NotMatched,
         form: form.to_owned(),
-        forms: 1,
+        form_count: 1,
     };
     let merged = merge_mismatches(vec![
-        raw(0, true, "A"),
-        raw(2, true, "C"),
-        raw(0, true, "B"),
-        raw(0, false, "B"),
+        raw(0, Run::Alone, "A"),
+        raw(2, Run::Alone, "C"),
+        raw(0, Run::Alone, "B"),
+        raw(0, Run::Batch, "B"),
     ]);
-    let with = |m: Mismatch, forms| Mismatch { forms, ..m };
+    let counted = |m: Mismatch, form_count| Mismatch { form_count, ..m };
     assert_eq!(
         merged,
         [
-            raw(0, false, "B"),
-            with(raw(0, true, "A"), 2),
-            raw(2, true, "C"),
+            raw(0, Run::Batch, "B"),
+            counted(raw(0, Run::Alone, "A"), 2),
+            raw(2, Run::Alone, "C"),
         ]
     );
 }
@@ -1226,24 +1373,24 @@ fn a_wrong_expected_outcome_is_reported() {
     // only record 0 is wrong.
     let rule = observing(
         RULE_ID,
-        Expr::Gt(Box::new(Expr::Field(key("x"))), Box::new(Expr::Int(5))),
+        Expr::Gt(Box::new(Expr::Field(path_of("x"))), Box::new(Expr::Int(5))),
     );
     let entry = entry_over_x(rule, &[json!(1), json!(7)], FixtureOutcome::Matched);
     let mismatches = check_entry(&entry).expect("the entry runs");
-    let runs: Vec<(usize, bool, usize)> = mismatches
+    let runs: Vec<(usize, Run, usize)> = mismatches
         .iter()
-        .map(|m| (m.record, m.alone, m.forms))
+        .map(|m| (m.record, m.run, m.form_count))
         .collect();
     // Both values fit every int type, and no record lacks a value, so the
     // field has 8 int types and 4 markings, and 32 forms show the mismatch.
-    assert_eq!(runs, [(0, false, 32), (0, true, 32)]);
+    assert_eq!(runs, [(0, Run::Batch, 32), (0, Run::Alone, 32)]);
 }
 
 /// Every record of every fixture entry gets its expected outcome from the
 /// engine, in every form, alone and in a batch.
 #[test]
 fn every_fixture_gives_its_expected_outcomes() {
-    let lines = check_suite(&fixture_files());
+    let lines = check_suite(&read_fixtures());
     // The message holds every line of every file, so one run shows every
     // mismatch.
     assert!(lines.is_empty(), "{}", lines.join("\n"));
