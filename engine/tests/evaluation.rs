@@ -714,8 +714,8 @@ fn list_values(rows: usize) -> impl Strategy<Value = Values> {
         Just(ListLayout::Fixed),
         Just(ListLayout::PerRecord),
     ];
-    // The sizes of the records, and the one size of every record where the
-    // layout is fixed.
+    // `shape` draws a size for each record, and one size that every record
+    // takes where the layout is fixed.
     let shape = (vec(0usize..5, rows), 0usize..5, layout);
     (shape, 0..4usize).prop_flat_map(move |((sizes, size, layout), kind)| {
         // A fixed layout gives every record the same number of elements.
