@@ -13,6 +13,7 @@
     reason = "numbers round as the language converts them"
 )]
 
+mod batch;
 mod common;
 
 use std::cmp::Ordering;
@@ -22,16 +23,20 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use trapperkeeper_engine::Rule;
 use trapperkeeper_engine::column::{
-    AnyOffsets, Bits, Booleans, Column, Fixed, Floats, Ints, List, Marking, Offsets, PerRecord,
-    Piece, Scalar, Shape, Strided, Text, Units, Utf8,
+    AnyOffsets, Bits, Booleans, Column, Fixed, Floats, Ints, List, Marking, Offsets, Piece,
+    Strided, Text, Units,
 };
 use trapperkeeper_engine::exec::{BindError, Fault, Outcome, SchemaMismatch};
 use trapperkeeper_engine::expr::{Expr, Segment};
-use trapperkeeper_engine::plan::{FieldTree, plan};
+use trapperkeeper_engine::plan::{Program, plan};
 use uuid::Uuid;
 
+use batch::{
+    Elements, Field, ListLayout, ListValues, Mark, Table, Value, Values, Width, float_as, int_as,
+    texts_elements,
+};
 use common::{
-    BINARY, LentTexts, MAX_ROWS, NUMERIC, TextBuffers, TextLayout, column_text, observing, packed,
+    BINARY, MAX_ROWS, NUMERIC, OffsetType, TextBuffers, TextLayout, column_text, observing, packed,
     text_layout,
 };
 
@@ -642,29 +647,6 @@ fn a_batch_of_another_type_is_refused() {
 // that evaluates a rule on one record at a time, as ADR-0005 and ADR-0041
 // define it.
 
-/// The width of a float field. A literal compared with the field rounds to
-/// this width.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Width {
-    F16,
-    F32,
-    F64,
-}
-
-/// The value of one field of a record, as the reference interpreter reads it.
-#[derive(Debug, Clone, PartialEq)]
-enum Value {
-    // Every int type fits in an `i128`, so the interpreter compares ints
-    // exactly.
-    Int(i128),
-    Float(f64, Width),
-    Bool(bool),
-    Text(String),
-    // The elements of a list, where `Null` is an element without a value.
-    List(Vec<Value>),
-    Null,
-}
-
 /// The result of an expression on one record: true, false, unknown or a
 /// fault (ADR-0005).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -696,6 +678,17 @@ fn field_number(path: &[Segment]) -> usize {
         [Segment::Key(name)] => name[1..].parse().expect("a generated field is named f<i>"),
         _ => unreachable!("a generated path is one key"),
     }
+}
+
+/// Returns, for each field of `program` in its order, the index of the
+/// generated field that it reads.
+fn order_of(program: &Program) -> Vec<usize> {
+    program
+        .fields()
+        .paths()
+        .iter()
+        .map(|p| field_number(p))
+        .collect()
 }
 
 /// Evaluates the condition `e` on one record, where `record[i]` is the
@@ -1029,190 +1022,14 @@ fn number(e: &Expr) -> f64 {
     }
 }
 
-/// Rounds `x` to the nearest float of width `w`.
-fn float_as(x: f64, w: Width) -> f64 {
-    match w {
-        Width::F16 => f64::from(x as f16),
-        Width::F32 => f64::from(x as f32),
-        Width::F64 => x,
-    }
-}
-
-/// Rounds `i` to the nearest float of width `w` in a single rounding, as
-/// the executor does. Converting to `f64` first and then to `f32` would
-/// round twice, which can give a different value.
-fn int_as(i: i64, w: Width) -> f64 {
-    match w {
-        Width::F16 => f64::from(i as f16),
-        Width::F32 => f64::from(i as f32),
-        Width::F64 => i as f64,
-    }
-}
-
-/// The values of one generated field. A buffer of numbers or of byte
-/// booleans holds `step` values per row, and row `r` is the value at index
-/// `r * step`.
-#[derive(Debug, Clone)]
-enum Values {
-    I8(Vec<i8>),
-    I16(Vec<i16>),
-    I32(Vec<i32>),
-    I64(Vec<i64>),
-    U8(Vec<u8>),
-    U16(Vec<u16>),
-    U32(Vec<u32>),
-    U64(Vec<u64>),
-    F16(Vec<f16>),
-    F32(Vec<f32>),
-    F64(Vec<f64>),
-    // One byte per value, where a byte that is not zero is true.
-    BoolBytes(Vec<u8>),
-    // The booleans, and the bytes that hold them one bit per row.
-    BoolBits(Vec<bool>, Vec<u8>),
-    // The texts, and their buffers in one layout.
-    Text(Vec<String>, TextLayout, TextBuffers),
-    List(ListValues),
-}
-
-/// The values of a generated list field: the elements of all records end to
-/// end, which elements have a value, and where each record ends.
-#[derive(Debug, Clone)]
-struct ListValues {
-    elements: Elements,
-    // One byte per element, 1 for an element without a value.
-    mask: Vec<u8>,
-    // `offsets[i]` is the index of the first element of record `i`, and the
-    // last entry is the number of elements, as an offsets layout reads them.
-    offsets: Vec<u64>,
-    // Whether each record is a column of its own, as in a numpy array of
-    // dtype `object`, or a range of one element column.
-    per_record: bool,
-}
-
-/// The elements of a generated list field, of one type.
-#[derive(Debug, Clone)]
-enum Elements {
-    Ints(Vec<i64>),
-    Floats(Vec<f64>),
-    // One byte per element, where a byte that is not zero is true.
-    Bools(Vec<u8>),
-    // The texts, and their bytes end to end with the offsets of each text,
-    // which an offsets layout of the elements reads.
-    Texts(Vec<String>, Vec<u8>, Vec<u32>),
-}
-
-impl ListValues {
-    /// Builds the values of records whose elements are `elements`, `present`
-    /// says which elements have a value, and record `i` holds `sizes[i]`
-    /// elements.
-    fn new(elements: Elements, present: &[bool], sizes: &[usize], per_record: bool) -> Self {
-        let offsets = std::iter::once(0)
-            .chain(sizes.iter().scan(0, |end, n| {
-                *end += u64::try_from(*n).expect("a short list");
-                Some(*end)
-            }))
-            .collect();
-        Self {
-            elements,
-            mask: present.iter().map(|&p| u8::from(!p)).collect(),
-            offsets,
-            per_record,
-        }
-    }
-
-    /// Returns the range of elements of record `row`.
-    fn range(&self, row: usize) -> std::ops::Range<usize> {
-        let at = |i: usize| usize::try_from(self.offsets[i]).expect("an end inside the elements");
-        at(row)..at(row + 1)
-    }
-
-    /// Builds the column of the elements in `range`.
-    fn elements(&self, range: std::ops::Range<usize>) -> Column<'_> {
-        let marking = Marking::ByteMask(Strided::from_slice(&self.mask[range.clone()]));
-        let column = match &self.elements {
-            Elements::Ints(v) => Column::ints(Ints::I64(Strided::from_slice(&v[range])), marking),
-            Elements::Floats(v) => {
-                Column::floats(Floats::F64(Strided::from_slice(&v[range])), marking)
-            }
-            Elements::Bools(v) => {
-                Column::booleans(Booleans::Bytes(Strided::from_slice(&v[range])), marking)
-            }
-            Elements::Texts(_, bytes, ends) => {
-                // SAFETY: the bytes are the texts end to end, which are UTF-8,
-                // and the ends of the texts in the range are in order inside
-                // the bytes.
-                let texts =
-                    unsafe { Offsets::new(&ends[range.start..=range.end], Utf8::new(bytes)) };
-                Column::text(Text::Offsets(AnyOffsets::U32(texts)), marking)
-            }
-        };
-        column.expect("one mask byte per element")
-    }
-
-    /// Returns the scalar type of the elements.
-    fn scalar(&self) -> Scalar {
-        match self.elements {
-            Elements::Ints(_) => Scalar::Int,
-            Elements::Floats(_) => Scalar::Float,
-            Elements::Bools(_) => Scalar::Bool,
-            Elements::Texts(..) => Scalar::Text,
-        }
-    }
-
-    /// Returns the elements of record `row` for the reference interpreter.
-    fn record(&self, row: usize) -> Vec<Value> {
-        self.range(row)
-            .map(|i| match &self.elements {
-                // The mask arm comes first, because an element without a value
-                // is a null whatever it holds.
-                _ if self.mask[i] != 0 => Value::Null,
-                Elements::Ints(v) => Value::Int(v[i].into()),
-                // A NaN element is a null, as a NaN row is.
-                Elements::Floats(v) if v[i].is_nan() => Value::Null,
-                Elements::Floats(v) => Value::Float(v[i], Width::F64),
-                Elements::Bools(v) => Value::Bool(v[i] != 0),
-                Elements::Texts(texts, ..) => Value::Text(texts[i].clone()),
-            })
-            .collect()
-    }
-
-    /// Builds the values of record `row` alone.
-    fn alone(&self, row: usize) -> Self {
-        let range = self.range(row);
-        let elements = match &self.elements {
-            Elements::Ints(v) => Elements::Ints(v[range.clone()].to_vec()),
-            Elements::Floats(v) => Elements::Floats(v[range.clone()].to_vec()),
-            Elements::Bools(v) => Elements::Bools(v[range.clone()].to_vec()),
-            Elements::Texts(texts, ..) => texts_elements(texts[range.clone()].to_vec()),
-        };
-        let present: Vec<bool> = self.mask[range.clone()].iter().map(|&m| m == 0).collect();
-        Self::new(elements, &present, &[range.len()], self.per_record)
-    }
-}
-
-/// Builds the text elements of `texts`, with their bytes end to end.
-fn texts_elements(texts: Vec<String>) -> Elements {
-    let bytes: Vec<u8> = texts.concat().into_bytes();
-    let ends = std::iter::once(0)
-        .chain(texts.iter().scan(0, |end, t| {
-            *end += u32::try_from(t.len()).expect("a short text");
-            Some(*end)
-        }))
-        .collect();
-    Elements::Texts(texts, bytes, ends)
-}
-
 #[test]
 fn none_in_a_list_finds_a_null_element() {
     // The records are `[1, None]`, `[2]` and `[]`.
     let elements = Elements::Ints(vec![1, 0, 2]);
-    let values = ListValues::new(elements, &[true, false, true], &[2, 1, 0], false);
-    let column = values.elements(0..3);
-    // SAFETY: the ends are in order, start at 0 and end at the number of
-    // elements.
-    let layout = unsafe { Offsets::new(&values.offsets, &column) };
-    let list =
-        Column::list(List::Offsets(AnyOffsets::U64(layout)), Marking::Never).expect("unmarked");
+    let layout = ListLayout::Offsets(OffsetType::U64);
+    let values = ListValues::new(&elements, &[true, false, true], &[2, 1, 0], layout);
+    let columns = values.lend();
+    let list = Column::list(values.list(&columns), Marking::Never).expect("unmarked");
     // `None in y` is true where an element is a null and false elsewhere,
     // also for the empty list, so it is never unknown on a list.
     assert_eq!(
@@ -1263,280 +1080,12 @@ fn the_same_rule_searches_a_text_on_one_schema_and_a_list_on_another() {
 
     // 3. search a list
     // The records are `["cat", "a"]` and `["cat"]`.
-    let elements = texts_elements(vec!["cat".into(), "a".into(), "cat".into()]);
-    let values = ListValues::new(elements, &[true; 3], &[2, 1], false);
-    let column = values.elements(0..3);
-    // SAFETY: the ends are in order, start at 0 and end at the number of
-    // elements.
-    let layout = unsafe { Offsets::new(&values.offsets, &column) };
-    let y = Column::list(List::Offsets(AnyOffsets::U64(layout)), Marking::Never).expect("unmarked");
+    let elements = texts_elements(["cat".into(), "a".into(), "cat".into()]);
+    let layout = ListLayout::Offsets(OffsetType::U64);
+    let values = ListValues::new(&elements, &[true; 3], &[2, 1], layout);
+    let columns = values.lend();
+    let y = Column::list(values.list(&columns), Marking::Never).expect("unmarked");
     assert_eq!(run(y), [Matched, NotMatched]);
-}
-
-/// The borrowed buffers of a field whose column borrows parts that the field
-/// does not hold itself.
-enum Lent<'a> {
-    Texts(LentTexts<'a>),
-    // The element column of an offsets layout, or one column per record.
-    Elements(Vec<Column<'a>>),
-}
-
-/// How a generated field marks its rows without a value.
-#[derive(Debug, Clone, Copy)]
-enum Mark {
-    Never,
-    // The bitmap starts at this bit of its first byte.
-    Bitmap(usize),
-    ByteMask,
-}
-
-/// One generated field: its values, the stride of its buffer, which rows
-/// have a value, and the bitmap and the byte mask that say so.
-#[derive(Debug, Clone)]
-struct Field {
-    values: Values,
-    step: usize,
-    mark: Mark,
-    present: Vec<bool>,
-    // The rows with a value when `mark` is `Bitmap(offset)`, from bit `offset`
-    // of the first byte on, and empty otherwise.
-    bitmap: Vec<u8>,
-    // One byte per row, 1 for a row without a value. Every field holds it,
-    // and only a field whose `mark` is `ByteMask` hands it over.
-    mask: Vec<u8>,
-}
-
-/// A generated batch: its row count and its fields, where `None` is a field
-/// with no column. The rules name field `i` as `f{i}`.
-#[derive(Debug, Clone)]
-struct Table {
-    rows: usize,
-    fields: Vec<Option<Field>>,
-}
-
-/// Describes every `step`-th value of `buffer`, `rows` values in all.
-fn strided<T: Copy>(buffer: &[T], step: usize, rows: usize) -> Strided<'_, T> {
-    assert!(
-        rows == 0 || (rows - 1) * step < buffer.len(),
-        "the rows lie inside the buffer"
-    );
-    // SAFETY: the pointer is the slice's, the stride is `step` values in
-    // bytes, and the assertion keeps the last of the `rows` values inside
-    // the slice.
-    unsafe { Strided::from_raw(buffer.as_ptr(), step * size_of::<T>(), rows) }
-}
-
-impl Field {
-    /// Borrows the buffers of a text or list field for its column. Returns
-    /// `None` for a field of any other type. A text column borrows the pieces
-    /// and the list of buffers that `LentTexts` holds, and a list column
-    /// borrows its element columns, so they must live longer than the column,
-    /// and `column` cannot make them itself.
-    fn lend(&self) -> Option<Lent<'_>> {
-        match &self.values {
-            Values::Text(_, _, buffers) => Some(Lent::Texts(buffers.lend())),
-            Values::List(l) if l.per_record => Some(Lent::Elements(
-                (0..self.present.len())
-                    .map(|r| l.elements(l.range(r)))
-                    .collect(),
-            )),
-            // The mask has one byte per element, so its length is the number
-            // of elements.
-            Values::List(l) => Some(Lent::Elements(vec![l.elements(0..l.mask.len())])),
-            _ => None,
-        }
-    }
-
-    /// Builds the column that describes this field's buffers. `lent` holds
-    /// what `lend` borrowed for a text or list field.
-    fn column<'a>(&'a self, lent: Option<&'a Lent<'a>>) -> Column<'a> {
-        let rows = self.present.len();
-        let marking = match self.mark {
-            Mark::Never => Marking::Never,
-            Mark::Bitmap(offset) => {
-                Marking::Bitmap(Bits::new(&self.bitmap, offset, rows).expect("one bit per row"))
-            }
-            Mark::ByteMask => Marking::ByteMask(Strided::from_slice(&self.mask)),
-        };
-        let s = self.step;
-        let column = match &self.values {
-            Values::I8(v) => Column::ints(Ints::I8(strided(v, s, rows)), marking),
-            Values::I16(v) => Column::ints(Ints::I16(strided(v, s, rows)), marking),
-            Values::I32(v) => Column::ints(Ints::I32(strided(v, s, rows)), marking),
-            Values::I64(v) => Column::ints(Ints::I64(strided(v, s, rows)), marking),
-            Values::U8(v) => Column::ints(Ints::U8(strided(v, s, rows)), marking),
-            Values::U16(v) => Column::ints(Ints::U16(strided(v, s, rows)), marking),
-            Values::U32(v) => Column::ints(Ints::U32(strided(v, s, rows)), marking),
-            Values::U64(v) => Column::ints(Ints::U64(strided(v, s, rows)), marking),
-            Values::F16(v) => Column::floats(Floats::F16(strided(v, s, rows)), marking),
-            Values::F32(v) => Column::floats(Floats::F32(strided(v, s, rows)), marking),
-            Values::F64(v) => Column::floats(Floats::F64(strided(v, s, rows)), marking),
-            Values::BoolBytes(v) => Column::booleans(Booleans::Bytes(strided(v, s, rows)), marking),
-            Values::BoolBits(_, bytes) => Column::booleans(
-                Booleans::Bits(Bits::new(bytes, 0, rows).expect("one bit per row")),
-                marking,
-            ),
-            Values::Text(..) => match lent {
-                Some(Lent::Texts(t)) => Column::text(t.text(), marking),
-                _ => unreachable!("a text field lends its texts"),
-            },
-            Values::List(l) => {
-                let Some(Lent::Elements(columns)) = lent else {
-                    unreachable!("a list field lends its elements")
-                };
-                let list = if l.per_record {
-                    // `PerRecord::new` takes the shape of the records' columns,
-                    // which hold scalars and have depth 0. The list column's
-                    // own shape is one level deeper.
-                    let shape = Shape {
-                        scalar: l.scalar(),
-                        depth: 0,
-                    };
-                    List::PerRecord(PerRecord::new(columns, shape).expect("one shape"))
-                } else {
-                    // SAFETY: the ends are in order, start at 0 and end at the
-                    // number of elements.
-                    List::Offsets(AnyOffsets::U64(unsafe {
-                        Offsets::new(&l.offsets, &columns[0])
-                    }))
-                };
-                Column::list(list, marking)
-            }
-        };
-        column.expect("the marking covers the rows")
-    }
-
-    /// Returns the value of row `row` for the reference interpreter.
-    fn value(&self, row: usize) -> Value {
-        if !self.present[row] {
-            return Value::Null;
-        }
-        let at = row * self.step;
-        let float = |f: f64, w| {
-            if f.is_nan() {
-                Value::Null
-            } else {
-                Value::Float(f, w)
-            }
-        };
-        match &self.values {
-            Values::I8(v) => Value::Int(v[at].into()),
-            Values::I16(v) => Value::Int(v[at].into()),
-            Values::I32(v) => Value::Int(v[at].into()),
-            Values::I64(v) => Value::Int(v[at].into()),
-            Values::U8(v) => Value::Int(v[at].into()),
-            Values::U16(v) => Value::Int(v[at].into()),
-            Values::U32(v) => Value::Int(v[at].into()),
-            Values::U64(v) => Value::Int(v[at].into()),
-            // A NaN is a null in every source.
-            Values::F16(v) => float(v[at].into(), Width::F16),
-            Values::F32(v) => float(v[at].into(), Width::F32),
-            Values::F64(v) => float(v[at], Width::F64),
-            Values::BoolBytes(v) => Value::Bool(v[at] != 0),
-            // A bit-packed field has a step of 1, so its row is its index.
-            Values::BoolBits(bools, _) => Value::Bool(bools[row]),
-            Values::Text(texts, ..) => Value::Text(texts[row].clone()),
-            Values::List(l) => Value::List(l.record(row)),
-        }
-    }
-}
-
-impl Field {
-    /// Builds a copy of this field that holds only record `row`, with the same
-    /// type, stride and marking.
-    fn alone(&self, row: usize) -> Self {
-        let at = row * self.step;
-        // The one-row buffer keeps the stride, so it holds the value and the
-        // filler values after it.
-        let span = at..at + self.step;
-        let values = match &self.values {
-            Values::I8(v) => Values::I8(v[span].to_vec()),
-            Values::I16(v) => Values::I16(v[span].to_vec()),
-            Values::I32(v) => Values::I32(v[span].to_vec()),
-            Values::I64(v) => Values::I64(v[span].to_vec()),
-            Values::U8(v) => Values::U8(v[span].to_vec()),
-            Values::U16(v) => Values::U16(v[span].to_vec()),
-            Values::U32(v) => Values::U32(v[span].to_vec()),
-            Values::U64(v) => Values::U64(v[span].to_vec()),
-            Values::F16(v) => Values::F16(v[span].to_vec()),
-            Values::F32(v) => Values::F32(v[span].to_vec()),
-            Values::F64(v) => Values::F64(v[span].to_vec()),
-            Values::BoolBytes(v) => Values::BoolBytes(v[span].to_vec()),
-            // A bit-packed field has a step of 1, so its row is its index.
-            Values::BoolBits(b, _) => Values::BoolBits(vec![b[row]], packed(&[b[row]], 0)),
-            // The one-row buffers take their cell width from this text alone.
-            // Bind only knows that the column holds texts, so the bound
-            // program still runs over them.
-            Values::Text(texts, layout, _) => {
-                let one = [texts[row].clone()];
-                Values::Text(one.to_vec(), *layout, TextBuffers::new(&one, *layout))
-            }
-            Values::List(l) => Values::List(l.alone(row)),
-        };
-        let present = vec![self.present[row]];
-        let bitmap = match self.mark {
-            Mark::Bitmap(offset) => packed(&present, offset),
-            _ => Vec::new(),
-        };
-        Self {
-            values,
-            step: self.step,
-            mark: self.mark,
-            mask: vec![u8::from(!present[0])],
-            present,
-            bitmap,
-        }
-    }
-}
-
-impl Table {
-    /// Builds a batch that holds only record `row`.
-    fn alone(&self, row: usize) -> Self {
-        Self {
-            rows: 1,
-            fields: self
-                .fields
-                .iter()
-                .map(|f| f.as_ref().map(|f| f.alone(row)))
-                .collect(),
-        }
-    }
-
-    /// Returns record `row` for the reference interpreter: index `i` holds
-    /// the value of field `f{i}`.
-    fn record(&self, row: usize) -> Vec<Value> {
-        self.fields
-            .iter()
-            .map(|f| f.as_ref().map_or(Value::Null, |f| f.value(row)))
-            .collect()
-    }
-
-    /// Borrows the buffers of the text and list fields, one entry per field, for
-    /// `columns`. The caller keeps the result in a binding of its own while
-    /// it uses the columns.
-    fn lend(&self) -> Vec<Option<Lent<'_>>> {
-        self.fields
-            .iter()
-            .map(|f| f.as_ref().and_then(Field::lend))
-            .collect()
-    }
-
-    /// Returns the columns of the fields in `fields`, in that order. `lent`
-    /// holds the borrowed buffers that `lend` gives.
-    fn columns<'a>(
-        &'a self,
-        lent: &'a [Option<Lent<'a>>],
-        fields: &FieldTree,
-    ) -> Vec<Option<Column<'a>>> {
-        fields
-            .paths()
-            .iter()
-            .map(|p| {
-                let i = field_number(p);
-                self.fields[i].as_ref().map(|f| f.column(lent[i].as_ref()))
-            })
-            .collect()
-    }
 }
 
 /// Generates `n` ints of type `T`: mostly near 0, where the literals are,
@@ -1593,7 +1142,27 @@ fn values(rows: usize, step: usize) -> impl Strategy<Value = Values> {
 /// Generates the lists of `rows` records: up to four elements each, of ints,
 /// floats, booleans or texts, with nulls among the elements and empty lists.
 fn list_values(rows: usize) -> impl Strategy<Value = Values> {
-    (vec(0usize..5, rows), any::<bool>(), 0..4usize).prop_flat_map(|(sizes, per_record, kind)| {
+    let offset = || {
+        select(vec![
+            OffsetType::I32,
+            OffsetType::I64,
+            OffsetType::U32,
+            OffsetType::U64,
+        ])
+    };
+    let layout = prop_oneof![
+        offset().prop_map(ListLayout::Offsets),
+        offset().prop_map(ListLayout::Sized),
+        Just(ListLayout::Fixed),
+        Just(ListLayout::PerRecord),
+    ];
+    let shape = (vec(0usize..5, rows), 0usize..5, layout);
+    (shape, 0..4usize).prop_flat_map(move |((sizes, size, layout), kind)| {
+        // A fixed layout gives every record the same number of elements.
+        let sizes = match layout {
+            ListLayout::Fixed => vec![size; rows],
+            _ => sizes,
+        };
         let n: usize = sizes.iter().sum();
         let elements = match kind {
             0 => vec(-6i64..6, n).prop_map(Elements::Ints).boxed(),
@@ -1603,7 +1172,7 @@ fn list_values(rows: usize) -> impl Strategy<Value = Values> {
             _ => vec(text_value(), n).prop_map(texts_elements).boxed(),
         };
         (elements, vec(prop::bool::weighted(0.8), n)).prop_map(move |(e, present)| {
-            Values::List(ListValues::new(e, &present, &sizes, per_record))
+            Values::List(Box::new(ListValues::new(&e, &present, &sizes, layout)))
         })
     })
 }
@@ -1649,19 +1218,7 @@ fn field(rows: usize) -> impl Strategy<Value = Field> {
                     Mark::Never => vec![true; rows],
                     _ => present.clone(),
                 };
-                let bitmap = match mark {
-                    Mark::Bitmap(offset) => packed(&present, offset),
-                    _ => Vec::new(),
-                };
-                let byte_mask = present.iter().map(|&p| u8::from(!p)).collect();
-                Field {
-                    values,
-                    step,
-                    mark,
-                    present,
-                    bitmap,
-                    mask: byte_mask,
-                }
+                Field::new(values, step, mark, present)
             })
         },
     )
@@ -1826,16 +1383,15 @@ proptest! {
 
         // 1. plan, bind and run the rules
         let program = plan(&rules).expect("the generated kinds plan");
-        let lent = t.lend();
-        let columns = t.columns(&lent, program.fields());
-        let bound = match program.bind(&columns) {
+        let order = order_of(&program);
+        let bound = match t.bind(&program, &order) {
             // Bind refuses a rule that tests two list fields for equality or
             // searches for a list field, and the property skips that rule
             // set.
             Err(BindError::Unsupported { .. }) => return Ok(()),
             other => other?,
         };
-        let outcomes = bound.run(t.rows, &columns)?;
+        let outcomes = t.outcomes(&bound, &order)?;
 
         // 2. check each record against the reference
         for row in 0..t.rows {
@@ -1857,31 +1413,32 @@ proptest! {
             (Just(t), rules_over(n))
         })
     ) {
-        // The test runs the rules over the whole batch and over records
-        // alone, then compares the outcomes of each record.
+        // The test runs the rules over the whole batch and over sampled
+        // records alone, then compares the outcomes of each record.
         //
-        // 1. It runs the rules over the whole batch, whose outcome each record
-        //    alone must match.
-        // 2. It runs the same bound program over a batch of one record for
-        //    each record it checks. One bind serves both, because a batch of
-        //    one record keeps the type of each field and the kind of its
-        //    layout.
-        // 3. It checks that the record has the same outcome in both runs.
+        // 1. It plans and binds the rules once. One bind serves the batch and
+        //    each record alone, because a batch of one record keeps the type of
+        //    each field and the kind of its layout.
+        // 2. It runs the whole batch, whose outcome each record alone must
+        //    match.
+        // 3. It runs each sampled record alone and checks that the record has
+        //    the same outcome in both runs.
 
-        // 1. run the batch
+        // 1. plan and bind
         let program = plan(&rules).expect("the generated kinds plan");
-        let lent = t.lend();
-        let columns = t.columns(&lent, program.fields());
-        let bound = match program.bind(&columns) {
+        let order = order_of(&program);
+        let bound = match t.bind(&program, &order) {
             // Bind refuses a rule that tests two list fields for equality or
             // searches for a list field, and the property skips that rule
             // set.
             Err(BindError::Unsupported { .. }) => return Ok(()),
             other => other?,
         };
-        let whole = bound.run(t.rows, &columns)?;
 
-        // 2. run each record alone
+        // 2. run the batch
+        let whole = t.outcomes(&bound, &order)?;
+
+        // 3. run each record alone and compare
         // A word holds 64 rows and a chunk 2048. The records at the edges of
         // the words and of the chunks, and every 97th record, keep a batch of
         // `MAX_ROWS` rows from costing a run of one record per row.
@@ -1890,11 +1447,7 @@ proptest! {
         // word.
         let rows = edges.into_iter().chain((0..t.rows).step_by(97)).filter(|&r| r < t.rows);
         for row in rows {
-            let one = t.alone(row);
-            let lent = one.lend();
-            let alone = bound.run(1, &one.columns(&lent, program.fields()))?;
-
-            // 3. compare the outcomes of the record
+            let alone = t.outcomes_alone(&bound, &order, row)?;
             for (w, a) in whole.rules().iter().zip(alone.rules()) {
                 prop_assert_eq!(w.outcome(row), a.outcome(0), "record {}", row);
             }
