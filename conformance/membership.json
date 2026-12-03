@@ -1,13 +1,15 @@
 [
   {
-    "note": "The order of the list does not matter, and an item of another type adds nothing: a text never equals an int.",
+    "note": "`x in [\"a\", 1]` matches `x` = 1 through the item 1. The text item never equals an int, so it neither matches `x` = 2 nor faults.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "list": [
@@ -38,14 +40,16 @@
     ]
   },
   {
-    "note": "The same list in the other order.",
+    "note": "`x in [1, \"a\"]` gives the same outcomes with the items in the other order.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "list": [
@@ -76,14 +80,16 @@
     ]
   },
   {
-    "note": "A `None` in the list matches a null, unlike `IN (1, NULL)` in SQL.",
+    "note": "`x in [1, None]`: the `None` item matches a null, unlike `IN (1, NULL)` in SQL.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "list": [
@@ -116,14 +122,16 @@
     ]
   },
   {
-    "note": "Membership with a missing value and no `None` in the list is unknown, and so is `not in`.",
+    "note": "`x not in [1]` is unknown where `x` is missing and the list holds no `None`.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "not_in": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "list": [
@@ -155,7 +163,7 @@
     ]
   },
   {
-    "note": "The negation of `x not in [1]`: the missing value stays unknown.",
+    "note": "`not (x not in [1])`: the missing value stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -163,7 +171,9 @@
         "not": {
           "not_in": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "list": [
@@ -196,14 +206,16 @@
     ]
   },
   {
-    "note": "A list of more than eight items matches as a short one does: the even ints from 10 to 32, written in descending order.",
+    "note": "`x in [32, 30, ..., 10]`: a list of more than eight items matches as a short one does. The engine sorts a long list and searches it by halves, so the items are written in descending order, and the records 8 to 34 include both ends and the ints just outside them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "list": [
@@ -414,14 +426,16 @@
     ]
   },
   {
-    "note": "Membership of a text.",
+    "note": "`x in [\"a\", \"b\"]` over a text field.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "list": [
@@ -452,19 +466,23 @@
     ]
   },
   {
-    "note": "A field can be an item of the list.",
+    "note": "`x in [y]`: an item of the list can be a field.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "list": [
               {
-                "field": ["y"]
+                "field": [
+                  "y"
+                ]
               }
             ]
           }
