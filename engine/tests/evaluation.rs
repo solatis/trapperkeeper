@@ -105,15 +105,6 @@ fn a_nan_is_no_value() {
 }
 
 #[test]
-fn a_field_that_the_source_lacks_matches_no_record() {
-    // `outcomes` runs a batch of three records when it has no column.
-    assert_eq!(
-        outcomes(Expr::Lt(Box::new(x()), Box::new(Expr::Int(5))), None),
-        [NotMatched; 3]
-    );
-}
-
-#[test]
 fn a_number_never_equals_a_text() {
     let pieces = [Piece::new("a"), Piece::new("b")];
     let bitmap = packed(&[true, false], 0);
@@ -154,26 +145,6 @@ fn a_text_ordering_faults_where_the_text_is_there() {
             Some(column)
         ),
         [NotEvaluated(Fault::Unordered), NotMatched]
-    );
-}
-
-#[test]
-fn a_test_for_a_null_is_never_unknown() {
-    let bitmap = packed(&[true, false], 0);
-    let column = ints(&[1, 2], &bitmap);
-    let none = || Box::new(Expr::None);
-    assert_eq!(
-        outcomes(Expr::IsNone(Box::new(x())), Some(column)),
-        [NotMatched, Matched]
-    );
-    assert_eq!(
-        outcomes(Expr::Ne(none(), Box::new(x())), Some(column)),
-        [Matched, NotMatched]
-    );
-    // A field without a column is a null on every record.
-    assert_eq!(
-        outcomes(Expr::Eq(Box::new(x()), none()), None),
-        [Matched; 3]
     );
 }
 

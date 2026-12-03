@@ -1,0 +1,258 @@
+[
+  {
+    "note": "A key that the record leaves out and a `null` are both a null.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "is_none": {
+          "field": ["x"]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": null
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "`is not None` is the opposite test.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "is_not_none": {
+          "field": ["x"]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": null
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "`!=` with `None` is a null test, with `None` on either side, and it is never unknown, unlike a comparison with NULL in SQL.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "ne": [
+          "none",
+          {
+            "field": ["x"]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "A field that no record holds is a null on every record.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          "none"
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "A comparison with a field that no record holds is unknown on every record.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "lt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of that comparison stays unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "lt": [
+            {
+              "field": ["x"]
+            },
+            {
+              "int": 5
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "A field whose every value is a null gives unknown in every column type.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "gt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": null
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": null
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of that comparison stays unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "gt": [
+            {
+              "field": ["x"]
+            },
+            {
+              "int": 5
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": null
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": null
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "A null test of the literal `None` matches.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "is_none": "none"
+      }
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": "matched"
+      }
+    ]
+  }
+]
