@@ -56,8 +56,9 @@ pub fn float_as(x: f64, w: Width) -> f64 {
 }
 
 /// Rounds the int literal `i` to the nearest float of width `w` in a single
-/// rounding, as the executor does. A literal of a rule is an `i64`. Converting to `f64` first and then to `f32` would
-/// round twice, which can give a different value.
+/// rounding, as the executor does. A literal of a rule is an `i64`.
+/// Converting to `f64` first and then to `f32` would round twice, which can
+/// give a different value.
 #[expect(
     clippy::cast_precision_loss,
     reason = "an int rounds to the width as the language converts it"
@@ -160,8 +161,7 @@ impl OffsetSets {
 /// The values of a list field: the elements of all records in one element
 /// column, which elements have a value, where each record's elements lie, and
 /// the layout its column takes. A sized layout keeps its records in reverse
-/// order in the element column, so that its starts descend, which the other
-/// layouts never test.
+/// order in the element column.
 #[derive(Debug, Clone)]
 pub struct ListValues {
     elements: Elements,
@@ -193,7 +193,8 @@ impl ListValues {
         // 2. It stores the elements and their mask bytes record by record, in
         //    reverse order for the sized layout and in record order for the
         //    others. Sized lists may lie in any order, and records stored back
-        //    to front give starts that descend.
+        //    to front give starts that descend, which no other layout gives the
+        //    tests.
         // 3. It records the start of each record in the stored elements, and
         //    the ends and sizes in the four offset types.
 
@@ -479,17 +480,13 @@ fn strided<T: Copy>(buffer: &[T], step: usize, rows: usize) -> Strided<'_, T> {
 
 impl Field {
     /// Builds a field from its values, the stride of its buffer, its marking
-    /// and whether each record has a value. It builds the bitmap or the byte
-    /// mask that the marking hands over.
+    /// and whether each record has a value. It builds the byte mask, and the
+    /// bitmap when the marking is a bitmap.
     pub fn new(values: Values, step: usize, mark: Mark, present: Vec<bool>) -> Self {
-        // Only a bitmap marking hands over a bitmap, and the bitmap starts at
-        // the bit that its offset names.
         let bitmap = match mark {
             Mark::Bitmap(offset) => packed(&present, offset),
             _ => Vec::new(),
         };
-        // Every field builds the byte mask, which `column` hands over when the
-        // marking is a byte mask.
         let byte_mask = present.iter().map(|&p| u8::from(!p)).collect();
         Self {
             values,
@@ -501,12 +498,9 @@ impl Field {
         }
     }
 
-    /// Borrows the buffers of a text or list field for its column. Returns
-    /// `None` for a field of any other type. A text column borrows the pieces
-    /// and the list of buffers that `LentTexts` holds, and a list column
-    /// borrows its element columns, so they must live longer than the column,
-    /// and `column` cannot make them itself. A piece points at the bytes of
-    /// one text.
+    /// Borrows the buffers of a text or list field, which its column points
+    /// into, so they must outlive the column and `column` cannot build them.
+    /// Returns `None` for a field of any other type.
     pub fn lend(&self) -> Option<Lent<'_>> {
         match &self.values {
             Values::Text(_, _, buffers) => Some(Lent::Texts(buffers.lend())),
@@ -541,7 +535,8 @@ impl Field {
             Values::F64(v) => Column::floats(Floats::F64(strided(v, s, rows)), marking),
             Values::BoolBytes(v) => Column::booleans(Booleans::Bytes(strided(v, s, rows)), marking),
             // A bit-packed column has one bit per record and no stride, and its
-            // bits start at bit 0, as `bool_columns` packs them.
+            // bits start at bit 0, as `bool_columns` and the generator `values`
+            // of `evaluation.rs` pack them.
             Values::BoolBits(_, bytes) => Column::booleans(
                 Booleans::Bits(Bits::new(bytes, 0, rows).expect("one bit per row")),
                 marking,
@@ -655,8 +650,8 @@ impl Table {
             .collect()
     }
 
-    /// Borrows the buffers of the text and list fields, one entry per field, for
-    /// `columns`. The caller keeps the result in a binding of its own while
+    /// Borrows the buffers of the text and list fields, one entry per field,
+    /// for `columns`. The caller keeps the result in a binding of its own while
     /// it uses the columns.
     pub fn lend(&self) -> Vec<Option<Lent<'_>>> {
         self.fields
