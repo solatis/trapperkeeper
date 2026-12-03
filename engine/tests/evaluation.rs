@@ -158,53 +158,6 @@ fn a_text_ordering_faults_where_the_text_is_there() {
 }
 
 #[test]
-fn a_boolean_field_is_a_condition_and_compares_with_a_boolean() {
-    // A byte that is not zero is true, and the third row has no value.
-    let bytes = [0u8, 7, 1];
-    let mask = [0u8, 0, 1];
-    let column = Column::booleans(
-        Booleans::Bytes(Strided::from_slice(&bytes)),
-        Marking::ByteMask(Strided::from_slice(&mask)),
-    )
-    .expect("one byte of mask per row");
-    assert_eq!(
-        outcomes(x(), Some(column)),
-        [NotMatched, Matched, NotMatched]
-    );
-    assert_eq!(
-        outcomes(
-            Expr::Eq(Box::new(x()), Box::new(Expr::Bool(false))),
-            Some(column)
-        ),
-        [Matched, NotMatched, NotMatched]
-    );
-    // `<` on booleans is a fault, except on the row without a value, which
-    // stays unknown.
-    assert_eq!(
-        outcomes(
-            Expr::Lt(Box::new(x()), Box::new(Expr::Bool(true))),
-            Some(column)
-        ),
-        [
-            NotEvaluated(Fault::Unordered),
-            NotEvaluated(Fault::Unordered),
-            NotMatched
-        ]
-    );
-}
-
-#[test]
-fn a_number_field_where_a_condition_is_expected_faults() {
-    let values = [1i32];
-    let column = Column::ints(Ints::I32(Strided::from_slice(&values)), Marking::Never)
-        .expect("an unmarked column");
-    assert_eq!(
-        outcomes(x(), Some(column)),
-        [NotEvaluated(Fault::NotBoolean)]
-    );
-}
-
-#[test]
 fn a_test_for_a_null_is_never_unknown() {
     let bitmap = packed(&[true, false], 0);
     let column = ints(&[1, 2], &bitmap);
@@ -221,14 +174,6 @@ fn a_test_for_a_null_is_never_unknown() {
     assert_eq!(
         outcomes(Expr::Eq(Box::new(x()), none()), None),
         [Matched; 3]
-    );
-}
-
-#[test]
-fn a_number_where_a_condition_is_expected_faults_on_every_record() {
-    assert_eq!(
-        outcomes(Expr::Int(1), None),
-        [NotEvaluated(Fault::NotBoolean); 3]
     );
 }
 

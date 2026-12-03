@@ -8,9 +8,10 @@ engine's runner is `engine/tests/conformance.rs`, which `cargo test` runs.
 
 **Map**:
 
-| File           | What                                                                 | When to read                           |
-| -------------- | -------------------------------------------------------------------- | -------------------------------------- |
-| `numbers.json` | comparisons of ints and floats, with literals and between two fields | how numbers of different types compare |
+| File            | What                                                                                      | When to read                           |
+| --------------- | ----------------------------------------------------------------------------------------- | -------------------------------------- |
+| `numbers.json`  | comparisons of ints and floats, with literals and between two fields                      | how numbers of different types compare |
+| `booleans.json` | a boolean field as a condition, comparisons of booleans, and values that are no condition | what a non-boolean does as a condition |
 
 **Invariants**:
 

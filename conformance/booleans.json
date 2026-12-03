@@ -1,0 +1,351 @@
+[
+  {
+    "note": "A boolean field is a condition: true matches, false does not, and a missing value is unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "field": ["x"]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": true
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": false
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of the boolean field `x`: false matches, and a missing value stays unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "field": ["x"]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": true
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": false
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "A boolean compares with a boolean literal.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          {
+            "bool": false
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": false
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": true
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of `x == False`: a missing value stays unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "eq": [
+            {
+              "field": ["x"]
+            },
+            {
+              "bool": false
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": false
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": true
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "Only numbers can be ordered, so `<` on booleans faults, except where the value is missing, which stays unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "lt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "bool": true
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": false
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {
+          "x": true
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation keeps the fault and the unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "lt": [
+            {
+              "field": ["x"]
+            },
+            {
+              "bool": true
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": false
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {
+          "x": true
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "A boolean never equals a number, unlike `True == 1` in Python.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 1
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": true
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": false
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "A number field is no condition, so the rule faults on its record.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "field": ["x"]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": {
+          "fault": "not_boolean"
+        }
+      }
+    ]
+  },
+  {
+    "note": "A number literal is no condition, so the rule faults on every record.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "int": 1
+      }
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": {
+          "fault": "not_boolean"
+        }
+      },
+      {
+        "values": {},
+        "outcome": {
+          "fault": "not_boolean"
+        }
+      },
+      {
+        "values": {},
+        "outcome": {
+          "fault": "not_boolean"
+        }
+      }
+    ]
+  },
+  {
+    "note": "The literal `True` as a condition matches every record.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "bool": true
+      }
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "`None` as a condition is unknown, so it matches no record.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": "none"
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of `None` stays unknown, so it matches no record either.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": "none"
+      }
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  }
+]
