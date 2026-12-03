@@ -1,11 +1,13 @@
 [
   {
-    "note": "A boolean field is a condition: true matches, false does not, and a missing value is unknown.",
+    "note": "`x` over a boolean field is a condition: true matches, false does not, and a missing value is unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
-        "field": ["x"]
+        "field": [
+          "x"
+        ]
       }
     },
     "records": [
@@ -28,13 +30,15 @@
     ]
   },
   {
-    "note": "The negation of the boolean field `x`: false matches, and a missing value stays unknown.",
+    "note": "`not x`: false matches, and a missing value stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "not": {
-          "field": ["x"]
+          "field": [
+            "x"
+          ]
         }
       }
     },
@@ -58,14 +62,16 @@
     ]
   },
   {
-    "note": "A boolean compares with a boolean literal.",
+    "note": "`x == False` compares a boolean field with a boolean literal, and a missing value is unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "bool": false
@@ -93,7 +99,7 @@
     ]
   },
   {
-    "note": "The negation of `x == False`: a missing value stays unknown.",
+    "note": "`not (x == False)`: true matches, and a missing value stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -101,7 +107,9 @@
         "not": {
           "eq": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "bool": false
@@ -137,7 +145,9 @@
       "expression": {
         "lt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "bool": true
@@ -169,7 +179,7 @@
     ]
   },
   {
-    "note": "The negation keeps the fault and the unknown.",
+    "note": "`not (x < True)`: the negation keeps the fault of each boolean and the unknown of the missing value.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -177,7 +187,9 @@
         "not": {
           "lt": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "bool": true
@@ -217,7 +229,9 @@
       "expression": {
         "eq": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 1
@@ -246,7 +260,9 @@
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
-        "field": ["x"]
+        "field": [
+          "x"
+        ]
       }
     },
     "records": [
@@ -261,7 +277,7 @@
     ]
   },
   {
-    "note": "A number literal is no condition, so the rule faults on every record.",
+    "note": "`1` as the whole rule is no condition, so the rule faults on every record, also on a record without fields.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -291,7 +307,7 @@
     ]
   },
   {
-    "note": "The literal `True` as a condition matches every record.",
+    "note": "`True` as the whole rule matches every record, also a record without fields.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -311,7 +327,7 @@
     ]
   },
   {
-    "note": "`None` as a condition is unknown, so it matches no record.",
+    "note": "`None` as the whole rule is unknown, so it matches no record.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -329,7 +345,7 @@
     ]
   },
   {
-    "note": "The negation of `None` stays unknown, so it matches no record either.",
+    "note": "`not None` stays unknown, so it matches no record either.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
