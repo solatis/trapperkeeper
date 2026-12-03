@@ -105,50 +105,6 @@ fn a_nan_is_no_value() {
 }
 
 #[test]
-fn a_number_never_equals_a_text() {
-    let pieces = [Piece::new("a"), Piece::new("b")];
-    let bitmap = packed(&[true, false], 0);
-    let marking = Marking::Bitmap(Bits::new(&bitmap, 0, 2).expect("one bit per row"));
-    let column = Column::text(Text::Pieces(Strided::from_slice(&pieces)), marking)
-        .expect("one bit per text");
-    assert_eq!(
-        outcomes(
-            Expr::Eq(Box::new(x()), Box::new(Expr::Int(1))),
-            Some(column)
-        ),
-        [NotMatched, NotMatched]
-    );
-    // The second row has no text, so `!=` is unknown there and does not
-    // match. Under `==` a false row and an unknown row both give
-    // `NotMatched`, so only `!=` shows that the second row is unknown.
-    assert_eq!(
-        outcomes(
-            Expr::Ne(Box::new(x()), Box::new(Expr::Int(1))),
-            Some(column)
-        ),
-        [Matched, NotMatched]
-    );
-}
-
-#[test]
-fn a_text_ordering_faults_where_the_text_is_there() {
-    let pieces = [Piece::new("a"), Piece::new("b")];
-    let bitmap = packed(&[true, false], 0);
-    let marking = Marking::Bitmap(Bits::new(&bitmap, 0, 2).expect("one bit per row"));
-    let column = Column::text(Text::Pieces(Strided::from_slice(&pieces)), marking)
-        .expect("one bit per text");
-    // The second row has no text, so the ordering is unknown there and
-    // nothing faults.
-    assert_eq!(
-        outcomes(
-            Expr::Lt(Box::new(x()), Box::new(Expr::Text("b".into()))),
-            Some(column)
-        ),
-        [NotEvaluated(Fault::Unordered), NotMatched]
-    );
-}
-
-#[test]
 fn a_false_left_operand_of_and_keeps_the_fault_on_its_right_from_happening() {
     let ys = [0i32, 1, 2];
     let pieces = [Piece::new("a"); 3];

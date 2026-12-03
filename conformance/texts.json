@@ -1,0 +1,341 @@
+[
+  {
+    "note": "A number never equals a text, as in Python, so `==` is false where the text is there and unknown where it is missing.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 1
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a"
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of `x == 1`: the text matches, and the missing value stays unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "eq": [
+            {
+              "field": ["x"]
+            },
+            {
+              "int": 1
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a"
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "`!=` of a text and a number is true where the text is there and unknown where it is missing.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "ne": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 1
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a"
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of `x != 1`.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "ne": [
+            {
+              "field": ["x"]
+            },
+            {
+              "int": 1
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a"
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "Only numbers can be ordered, so an ordering of texts faults, unlike SQL, except where the value is missing.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "lt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "text": "b"
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a"
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation keeps the fault and the unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "lt": [
+            {
+              "field": ["x"]
+            },
+            {
+              "text": "b"
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a"
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "Texts are equal when their characters are, in every layout and encoding.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          {
+            "text": "café"
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "café"
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": "cafe"
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": ""
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": "😀"
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "`!=` of texts, with a missing value that is unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "ne": [
+          {
+            "field": ["x"]
+          },
+          {
+            "text": "a"
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a"
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": "b"
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of `x != \"a\"`.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "ne": [
+            {
+              "field": ["x"]
+            },
+            {
+              "text": "a"
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a"
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": "b"
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "Two text fields compare by their characters, also past the 12 bytes that a view holds inline.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["a"]
+          },
+          {
+            "field": ["b"]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "a": "x",
+          "b": "x"
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "a": "x",
+          "b": "y"
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "a": "longer than a view holds",
+          "b": "longer than a view holds"
+        },
+        "outcome": "matched"
+      }
+    ]
+  }
+]
