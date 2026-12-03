@@ -10,9 +10,7 @@
             "text": "é"
           },
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -33,7 +31,7 @@
     ]
   },
   {
-    "note": "`\"\" in x`: the empty needle is in every text, as `\"\" in \"\"` is true in Python, and a missing text is unknown.",
+    "note": "`\"\" in x`: the empty needle is in every text, as `\"\" in \"\"` is true in Python, and a missing text is unknown, so its record does not match.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -43,9 +41,7 @@
             "text": ""
           },
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -81,9 +77,7 @@
               "text": ""
             },
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             }
           ]
         }
@@ -119,9 +113,7 @@
             "text": "a"
           },
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -152,9 +144,7 @@
             "text": "a"
           },
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -162,18 +152,13 @@
     "records": [
       {
         "values": {
-          "x": [
-            "cat",
-            "a"
-          ]
+          "x": ["cat", "a"]
         },
         "outcome": "matched"
       },
       {
         "values": {
-          "x": [
-            "cat"
-          ]
+          "x": ["cat"]
         },
         "outcome": "not matched"
       }
@@ -187,14 +172,10 @@
       "expression": {
         "in": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
-            "field": [
-              "y"
-            ]
+            "field": ["y"]
           }
         ]
       }
@@ -227,9 +208,7 @@
             "text": "a"
           },
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -237,10 +216,7 @@
     "records": [
       {
         "values": {
-          "x": [
-            1,
-            2
-          ]
+          "x": [1, 2]
         },
         "outcome": "matched"
       },
@@ -252,9 +228,7 @@
       },
       {
         "values": {
-          "x": [
-            null
-          ]
+          "x": [null]
         },
         "outcome": "not matched"
       }
@@ -272,9 +246,7 @@
               "text": "a"
             },
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             }
           ]
         }
@@ -283,10 +255,7 @@
     "records": [
       {
         "values": {
-          "x": [
-            1,
-            2
-          ]
+          "x": [1, 2]
         },
         "outcome": "not matched"
       },
@@ -298,9 +267,7 @@
       },
       {
         "values": {
-          "x": [
-            null
-          ]
+          "x": [null]
         },
         "outcome": "not matched"
       }
@@ -317,9 +284,7 @@
             "int": 1
           },
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -327,26 +292,19 @@
     "records": [
       {
         "values": {
-          "x": [
-            1,
-            null
-          ]
+          "x": [1, null]
         },
         "outcome": "matched"
       },
       {
         "values": {
-          "x": [
-            null
-          ]
+          "x": [null]
         },
         "outcome": "not matched"
       },
       {
         "values": {
-          "x": [
-            2
-          ]
+          "x": [2]
         },
         "outcome": "not matched"
       }
@@ -364,9 +322,7 @@
               "int": 1
             },
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             }
           ]
         }
@@ -375,26 +331,19 @@
     "records": [
       {
         "values": {
-          "x": [
-            1,
-            null
-          ]
+          "x": [1, null]
         },
         "outcome": "not matched"
       },
       {
         "values": {
-          "x": [
-            null
-          ]
+          "x": [null]
         },
         "outcome": "not matched"
       },
       {
         "values": {
-          "x": [
-            2
-          ]
+          "x": [2]
         },
         "outcome": "matched"
       }
@@ -409,9 +358,7 @@
         "in": [
           "none",
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -419,18 +366,13 @@
     "records": [
       {
         "values": {
-          "x": [
-            1,
-            null
-          ]
+          "x": [1, null]
         },
         "outcome": "matched"
       },
       {
         "values": {
-          "x": [
-            2
-          ]
+          "x": [2]
         },
         "outcome": "not matched"
       },
@@ -451,9 +393,7 @@
         "not_in": [
           "none",
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -461,18 +401,13 @@
     "records": [
       {
         "values": {
-          "x": [
-            1,
-            null
-          ]
+          "x": [1, null]
         },
         "outcome": "not matched"
       },
       {
         "values": {
-          "x": [
-            2
-          ]
+          "x": [2]
         },
         "outcome": "matched"
       },
@@ -495,9 +430,7 @@
             "int": 5
           },
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -529,9 +462,7 @@
               "int": 5
             },
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             }
           ]
         }
@@ -563,9 +494,7 @@
             "int": 5
           },
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }

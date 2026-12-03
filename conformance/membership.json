@@ -7,9 +7,7 @@
       "expression": {
         "in": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "list": [
@@ -47,9 +45,7 @@
       "expression": {
         "in": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "list": [
@@ -80,16 +76,14 @@
     ]
   },
   {
-    "note": "`x in [1, None]`: the `None` item matches a null, unlike `IN (1, NULL)` in SQL.",
+    "note": "`x in [1, None]`: the `None` item matches a null, unlike `IN (1, NULL)` in SQL, and `x` = 3 gives false, so the entry needs no negated sibling.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "list": [
@@ -129,9 +123,7 @@
       "expression": {
         "not_in": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "list": [
@@ -171,9 +163,7 @@
         "not": {
           "not_in": [
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             },
             {
               "list": [
@@ -206,16 +196,14 @@
     ]
   },
   {
-    "note": "`x in [32, 30, ..., 10]`: a list of more than eight items matches as a short one does. The engine sorts a long list and searches it by halves, so the items are written in descending order, and the records 8 to 34 include both ends and the ints just outside them.",
+    "note": "`x in [32, 30, ..., 10]`: a list of more than eight items matches as a short one does. The engine compares each item in turn up to eight items and sorts a longer list, so the items are written in descending order. The records 8 to 34 cover both ends of the list and the ints just outside them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "list": [
@@ -433,9 +421,7 @@
       "expression": {
         "in": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "list": [
@@ -473,16 +459,12 @@
       "expression": {
         "in": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "list": [
               {
-                "field": [
-                  "y"
-                ]
+                "field": ["y"]
               }
             ]
           }

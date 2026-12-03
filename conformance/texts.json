@@ -1,6 +1,6 @@
 [
   {
-    "note": "`x == 1` over a text field: a number never equals a text, as in Python, so `==` is false where the text is there and unknown where it is missing.",
+    "note": "`x == 1` over a text field: a number never equals a text, as in Python, so `==` is false where the text is there and unknown where it is missing, and neither matches.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -184,7 +184,7 @@
     ]
   },
   {
-    "note": "`x == \"café\"` compares texts by their code points, in every text layout, including UTF-8 and UTF-32 cells.",
+    "note": "`x == \"café\"` compares texts by their code points, in every text layout, including the fixed-width cells of numpy `S` and `U` arrays.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -330,7 +330,7 @@
     ]
   },
   {
-    "note": "`a == b` compares two text fields by their characters, also two texts that share their first 12 bytes, which an Arrow string view holds inline, and differ after them.",
+    "note": "`a == b` compares two text fields by their characters, also two texts longer than the 12 bytes that an Arrow string view holds inline, which differ only after their first 24 bytes.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",

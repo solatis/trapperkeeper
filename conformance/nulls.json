@@ -6,9 +6,7 @@
       "action": "observe",
       "expression": {
         "is_none": {
-          "field": [
-            "x"
-          ]
+          "field": ["x"]
         }
       }
     },
@@ -32,15 +30,13 @@
     ]
   },
   {
-    "note": "`x is not None` is the opposite of `x is None`, and it is never unknown either.",
+    "note": "`x is not None` is the opposite of `x is None`. Neither test is ever unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "is_not_none": {
-          "field": [
-            "x"
-          ]
+          "field": ["x"]
         }
       }
     },
@@ -60,7 +56,7 @@
     ]
   },
   {
-    "note": "`!=` with `None` is a null test, with `None` on either side, and it is never unknown, unlike a comparison with NULL in SQL.",
+    "note": "`None != x`, with `None` on the left, is a null test as `x != None` is, and it is never unknown, unlike a comparison with NULL in SQL.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -68,9 +64,7 @@
         "ne": [
           "none",
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -96,9 +90,7 @@
       "expression": {
         "eq": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           "none"
         ]
@@ -127,9 +119,7 @@
       "expression": {
         "lt": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 5
@@ -161,9 +151,7 @@
         "not": {
           "lt": [
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             },
             {
               "int": 5
@@ -188,16 +176,14 @@
     ]
   },
   {
-    "note": "`x > 5` over a field whose every value is `null` is unknown, on a column of each scalar type: int, float, boolean and text.",
+    "note": "`x > 5` over a field whose every value is `null`: a null has no type, so the comparison is unknown and does not fault, on a column of each scalar type: int, float, boolean and text.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "gt": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 5
@@ -229,9 +215,7 @@
         "not": {
           "gt": [
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             },
             {
               "int": 5

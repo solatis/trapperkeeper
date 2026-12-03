@@ -7,9 +7,7 @@
       "expression": {
         "gt": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 5
@@ -51,9 +49,7 @@
         "not": {
           "gt": [
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             },
             {
               "int": 5
@@ -95,9 +91,7 @@
       "expression": {
         "eq": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 5
@@ -134,9 +128,7 @@
       "expression": {
         "ne": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 5
@@ -173,9 +165,7 @@
       "expression": {
         "lt": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 5
@@ -212,9 +202,7 @@
       "expression": {
         "le": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 5
@@ -251,9 +239,7 @@
       "expression": {
         "gt": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 5
@@ -290,9 +276,7 @@
       "expression": {
         "ge": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 5
@@ -332,9 +316,7 @@
             "int": 5
           },
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           }
         ]
       }
@@ -368,9 +350,7 @@
       "expression": {
         "lt": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 300
@@ -407,9 +387,7 @@
       "expression": {
         "eq": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": -1
@@ -446,9 +424,7 @@
       "expression": {
         "gt": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "float": 2.5
@@ -479,9 +455,7 @@
       "expression": {
         "eq": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 2
@@ -505,16 +479,14 @@
     ]
   },
   {
-    "note": "`x < 0.1` compares the literal exactly with the value of the field, so 0.0999755859375 is below 0.1, although `f16` would round 0.1 down to 0.0999755859375.",
+    "note": "`x < 0.1` compares the value of the field with the literal 0.1 exactly. 0.0999755859375 is below 0.1, although `f16` would round 0.1 down to 0.0999755859375.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "lt": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "float": 0.1
@@ -545,9 +517,7 @@
       "expression": {
         "eq": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 0
@@ -571,16 +541,14 @@
     ]
   },
   {
-    "note": "`x >= 2` over the floats 1.5, 2.0 and -3.0, which `f16` holds exactly, so the runner also builds the half-precision column.",
+    "note": "`x >= 2` over the floats 1.5, 2.0 and -3.0, which `f16` holds exactly, so the runner builds `f16`, `f32` and `f64` columns for them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "ge": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 2
@@ -610,21 +578,17 @@
     ]
   },
   {
-    "note": "`a == b` compares two float fields in the wider width: `a` holds 0.0999755859375, the `f16` nearest to 0.1, which is not the 0.1 of `b`.",
+    "note": "`a == b` compares two float fields in the wider of their widths. `a` holds 0.0999755859375, the `f16` nearest to 0.1, which does not equal the 0.1 of `b`.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": [
-              "a"
-            ]
+            "field": ["a"]
           },
           {
-            "field": [
-              "b"
-            ]
+            "field": ["b"]
           }
         ]
       }
@@ -654,14 +618,10 @@
       "expression": {
         "lt": [
           {
-            "field": [
-              "a"
-            ]
+            "field": ["a"]
           },
           {
-            "field": [
-              "b"
-            ]
+            "field": ["b"]
           }
         ]
       }
@@ -698,21 +658,17 @@
     ]
   },
   {
-    "note": "`b >= a` is the pair of `a < b` with the `u64` field on the left.",
+    "note": "`b >= a` swaps the operands of `a < b`, with the `u64` field on the left.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "ge": [
           {
-            "field": [
-              "b"
-            ]
+            "field": ["b"]
           },
           {
-            "field": [
-              "a"
-            ]
+            "field": ["a"]
           }
         ]
       }
@@ -756,14 +712,10 @@
       "expression": {
         "eq": [
           {
-            "field": [
-              "a"
-            ]
+            "field": ["a"]
           },
           {
-            "field": [
-              "b"
-            ]
+            "field": ["b"]
           }
         ]
       }
