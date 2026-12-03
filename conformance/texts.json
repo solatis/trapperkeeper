@@ -1,13 +1,15 @@
 [
   {
-    "note": "A number never equals a text, as in Python, so `==` is false where the text is there and unknown where it is missing.",
+    "note": "`x == 1` over a text field: a number never equals a text, as in Python, so `==` is false where the text is there and unknown where it is missing.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 1
@@ -29,7 +31,7 @@
     ]
   },
   {
-    "note": "The negation of `x == 1`: the text matches, and the missing value stays unknown.",
+    "note": "`not (x == 1)`: the text matches, and the missing value stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -37,7 +39,9 @@
         "not": {
           "eq": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "int": 1
@@ -67,7 +71,9 @@
       "expression": {
         "ne": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 1
@@ -89,7 +95,7 @@
     ]
   },
   {
-    "note": "The negation of `x != 1`.",
+    "note": "`not (x != 1)`: the text does not match, and the missing value stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -97,7 +103,9 @@
         "not": {
           "ne": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "int": 1
@@ -127,7 +135,9 @@
       "expression": {
         "lt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "text": "b"
@@ -159,7 +169,9 @@
         "not": {
           "lt": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "text": "b"
@@ -184,14 +196,16 @@
     ]
   },
   {
-    "note": "Texts are equal when their characters are, in every layout and encoding.",
+    "note": "`x == \"café\"` compares texts by their code points, in every text layout, including UTF-8 and UTF-32 cells.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "text": "café"
@@ -227,14 +241,16 @@
     ]
   },
   {
-    "note": "`!=` of texts, with a missing value that is unknown.",
+    "note": "`x != \"a\"` over texts, with a missing value that is unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "ne": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "text": "a"
@@ -262,7 +278,7 @@
     ]
   },
   {
-    "note": "The negation of `x != \"a\"`.",
+    "note": "`not (x != \"a\")`: the equal text matches, and the missing value stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -270,7 +286,9 @@
         "not": {
           "ne": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "text": "a"
@@ -299,17 +317,21 @@
     ]
   },
   {
-    "note": "Two text fields compare by their characters, also past the 12 bytes that a view holds inline.",
+    "note": "`a == b` compares two text fields by their characters, also two texts that share their first 12 bytes, which a view holds inline, and differ after them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["a"]
+            "field": [
+              "a"
+            ]
           },
           {
-            "field": ["b"]
+            "field": [
+              "b"
+            ]
           }
         ]
       }
@@ -335,6 +357,13 @@
           "b": "longer than a view holds"
         },
         "outcome": "matched"
+      },
+      {
+        "values": {
+          "a": "longer than a view holds x",
+          "b": "longer than a view holds y"
+        },
+        "outcome": "not matched"
       }
     ]
   }
