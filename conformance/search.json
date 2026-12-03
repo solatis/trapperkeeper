@@ -1,6 +1,6 @@
 [
   {
-    "note": "Substring search compares characters, in every layout: `é` is two bytes in UTF-8 and one unit in UTF-32, and a plain `e` is not `é`.",
+    "note": "`\"é\" in x` searches by characters in every text layout: `é` is two bytes in UTF-8 and one unit in UTF-32, and a plain `e` is not `é`.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -10,7 +10,9 @@
             "text": "é"
           },
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -31,7 +33,7 @@
     ]
   },
   {
-    "note": "The empty needle is in every text, as `\"\" in \"\"` is true in Python, and a missing text is unknown.",
+    "note": "`\"\" in x`: the empty needle is in every text, as `\"\" in \"\"` is true in Python, and a missing text is unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -41,7 +43,9 @@
             "text": ""
           },
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -66,7 +70,7 @@
     ]
   },
   {
-    "note": "The negation of `\"\" in x`: the missing text stays unknown.",
+    "note": "`not (\"\" in x)`: the missing text stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -77,7 +81,9 @@
               "text": ""
             },
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             }
           ]
         }
@@ -103,7 +109,7 @@
     ]
   },
   {
-    "note": "Substring search in a text field.",
+    "note": "`\"a\" in x` over a text field is a substring search.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -113,7 +119,9 @@
             "text": "a"
           },
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -134,7 +142,7 @@
     ]
   },
   {
-    "note": "The search of a list compares whole elements, so `\"a\"` is not found in `\"cat\"`.",
+    "note": "`\"a\" in x` over a list field compares whole elements, so `\"a\"` is not found in `[\"cat\"]`.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -144,7 +152,9 @@
             "text": "a"
           },
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -152,30 +162,39 @@
     "records": [
       {
         "values": {
-          "x": ["cat", "a"]
+          "x": [
+            "cat",
+            "a"
+          ]
         },
         "outcome": "matched"
       },
       {
         "values": {
-          "x": ["cat"]
+          "x": [
+            "cat"
+          ]
         },
         "outcome": "not matched"
       }
     ]
   },
   {
-    "note": "A needle can come from a field.",
+    "note": "`x in y` takes its needle from a field.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
-            "field": ["y"]
+            "field": [
+              "y"
+            ]
           }
         ]
       }
@@ -198,7 +217,7 @@
     ]
   },
   {
-    "note": "A needle of another type matches no element, also in an empty list, and a null element makes the search unknown.",
+    "note": "`\"a\" not in x` over lists of ints: a needle of another type matches no element, also in an empty list, and a null element makes the search unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -208,7 +227,9 @@
             "text": "a"
           },
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -216,7 +237,10 @@
     "records": [
       {
         "values": {
-          "x": [1, 2]
+          "x": [
+            1,
+            2
+          ]
         },
         "outcome": "matched"
       },
@@ -228,14 +252,16 @@
       },
       {
         "values": {
-          "x": [null]
+          "x": [
+            null
+          ]
         },
         "outcome": "not matched"
       }
     ]
   },
   {
-    "note": "The negation of `\"a\" not in x`: the record with a null element stays unknown.",
+    "note": "`not (\"a\" not in x)`: the record with a null element stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -246,7 +272,9 @@
               "text": "a"
             },
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             }
           ]
         }
@@ -255,7 +283,10 @@
     "records": [
       {
         "values": {
-          "x": [1, 2]
+          "x": [
+            1,
+            2
+          ]
         },
         "outcome": "not matched"
       },
@@ -267,14 +298,16 @@
       },
       {
         "values": {
-          "x": [null]
+          "x": [
+            null
+          ]
         },
         "outcome": "not matched"
       }
     ]
   },
   {
-    "note": "An element equal to the needle decides the search, even next to a null, and a list of nulls without it is unknown.",
+    "note": "`1 in x`: an element equal to the needle decides the search, even next to a null, and a list of nulls without it is unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -284,7 +317,9 @@
             "int": 1
           },
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -292,26 +327,33 @@
     "records": [
       {
         "values": {
-          "x": [1, null]
+          "x": [
+            1,
+            null
+          ]
         },
         "outcome": "matched"
       },
       {
         "values": {
-          "x": [null]
+          "x": [
+            null
+          ]
         },
         "outcome": "not matched"
       },
       {
         "values": {
-          "x": [2]
+          "x": [
+            2
+          ]
         },
         "outcome": "not matched"
       }
     ]
   },
   {
-    "note": "The negation of `1 in x`: the list of nulls stays unknown.",
+    "note": "`not (1 in x)`: the list of nulls stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -322,7 +364,9 @@
               "int": 1
             },
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             }
           ]
         }
@@ -331,19 +375,26 @@
     "records": [
       {
         "values": {
-          "x": [1, null]
+          "x": [
+            1,
+            null
+          ]
         },
         "outcome": "not matched"
       },
       {
         "values": {
-          "x": [null]
+          "x": [
+            null
+          ]
         },
         "outcome": "not matched"
       },
       {
         "values": {
-          "x": [2]
+          "x": [
+            2
+          ]
         },
         "outcome": "matched"
       }
@@ -358,7 +409,9 @@
         "in": [
           "none",
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -366,13 +419,18 @@
     "records": [
       {
         "values": {
-          "x": [1, null]
+          "x": [
+            1,
+            null
+          ]
         },
         "outcome": "matched"
       },
       {
         "values": {
-          "x": [2]
+          "x": [
+            2
+          ]
         },
         "outcome": "not matched"
       },
@@ -385,7 +443,7 @@
     ]
   },
   {
-    "note": "`None not in x` is the opposite.",
+    "note": "`None not in x` is the opposite of `None in x`, and it is never unknown on a list either.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -393,7 +451,9 @@
         "not_in": [
           "none",
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -401,13 +461,18 @@
     "records": [
       {
         "values": {
-          "x": [1, null]
+          "x": [
+            1,
+            null
+          ]
         },
         "outcome": "not matched"
       },
       {
         "values": {
-          "x": [2]
+          "x": [
+            2
+          ]
         },
         "outcome": "matched"
       },
@@ -420,7 +485,7 @@
     ]
   },
   {
-    "note": "A number cannot be searched for in a text, so the search faults, except where the text is missing.",
+    "note": "`5 in x` over a text field: a number cannot be searched for in a text, so the search faults, except where the text is missing.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -430,7 +495,9 @@
             "int": 5
           },
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -451,7 +518,7 @@
     ]
   },
   {
-    "note": "The negation keeps the fault and the unknown.",
+    "note": "`not (5 in x)`: the negation keeps the fault and the unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -462,7 +529,9 @@
               "int": 5
             },
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             }
           ]
         }
@@ -484,7 +553,7 @@
     ]
   },
   {
-    "note": "A number cannot be searched, as Python raises a type error.",
+    "note": "`5 in x` over an int field: a number cannot be searched, as Python raises a type error.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -494,7 +563,9 @@
             "int": 5
           },
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
