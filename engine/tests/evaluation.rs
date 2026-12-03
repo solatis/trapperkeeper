@@ -73,70 +73,6 @@ fn ints<'a>(values: &'a [i32], bitmap: &'a [u8]) -> Column<'a> {
 use Outcome::{Matched, NotEvaluated, NotMatched};
 
 #[test]
-fn a_comparison_matches_the_rows_whose_value_holds_it() {
-    // The bitmap starts at bit 0 of its first byte.
-    let bitmap = packed(&[true, true, false, true], 0);
-    let column = ints(&[1, 7, 9, 9], &bitmap);
-    // The third row has no value, so its comparison is unknown and the rule
-    // does not match it.
-    assert_eq!(
-        outcomes(
-            Expr::Gt(Box::new(x()), Box::new(Expr::Int(5))),
-            Some(column)
-        ),
-        [NotMatched, Matched, NotMatched, Matched]
-    );
-}
-
-#[test]
-fn a_literal_on_the_left_compares_the_same_way() {
-    let bitmap = packed(&[true; 3], 0);
-    let column = ints(&[1, 5, 9], &bitmap);
-    assert_eq!(
-        outcomes(
-            Expr::Lt(Box::new(Expr::Int(5)), Box::new(x())),
-            Some(column)
-        ),
-        [NotMatched, NotMatched, Matched]
-    );
-}
-
-#[test]
-fn a_literal_outside_the_int_type_decides_every_row_with_a_value() {
-    let values = [0u8, 200, 255];
-    let column = Column::ints(Ints::U8(Strided::from_slice(&values)), Marking::Never)
-        .expect("an unmarked column");
-    assert_eq!(
-        outcomes(
-            Expr::Lt(Box::new(x()), Box::new(Expr::Int(300))),
-            Some(column)
-        ),
-        [Matched; 3]
-    );
-    assert_eq!(
-        outcomes(
-            Expr::Eq(Box::new(x()), Box::new(Expr::Int(-1))),
-            Some(column)
-        ),
-        [NotMatched; 3]
-    );
-}
-
-#[test]
-fn an_int_widens_to_a_float_literal() {
-    let values = [2i64, 3];
-    let column = Column::ints(Ints::I64(Strided::from_slice(&values)), Marking::Never)
-        .expect("an unmarked column");
-    assert_eq!(
-        outcomes(
-            Expr::Gt(Box::new(x()), Box::new(Expr::Float(2.5))),
-            Some(column)
-        ),
-        [NotMatched, Matched]
-    );
-}
-
-#[test]
 fn a_float_literal_takes_the_type_of_the_column() {
     let values = [0.1f32, 0.2];
     let column = Column::floats(Floats::F32(Strided::from_slice(&values)), Marking::Never)
@@ -149,20 +85,6 @@ fn a_float_literal_takes_the_type_of_the_column() {
             Some(column)
         ),
         [Matched, NotMatched]
-    );
-}
-
-#[test]
-fn a_half_precision_column_compares_with_an_int_literal() {
-    let values = [1.5f16, 2.0, -3.0];
-    let column = Column::floats(Floats::F16(Strided::from_slice(&values)), Marking::Never)
-        .expect("an unmarked column");
-    assert_eq!(
-        outcomes(
-            Expr::Ge(Box::new(x()), Box::new(Expr::Int(2))),
-            Some(column)
-        ),
-        [NotMatched, Matched, NotMatched]
     );
 }
 
@@ -551,26 +473,6 @@ fn a_number_in_a_text_faults() {
 }
 
 #[test]
-fn a_negative_int_orders_below_every_u64() {
-    let signed = [-1i8, 5, 5];
-    let unsigned = [3u64, u64::MAX, 5];
-    let i8s =
-        Column::ints(Ints::I8(Strided::from_slice(&signed)), Marking::Never).expect("unmarked");
-    let u64s =
-        Column::ints(Ints::U64(Strided::from_slice(&unsigned)), Marking::Never).expect("unmarked");
-    assert_eq!(
-        outcomes_of_pair(a_with_b(Expr::Lt), i8s, u64s),
-        [Matched, Matched, NotMatched]
-    );
-    // With the `u64` column on the left, the loop tests the right operand for
-    // a negative value.
-    assert_eq!(
-        outcomes_of_pair(a_with_b(Expr::Ge), u64s, i8s),
-        [Matched, Matched, Matched]
-    );
-}
-
-#[test]
 fn a_signed_and_an_unsigned_int_compare_exactly() {
     let signed = [-1i8, 127];
     let unsigned = [255u8, 127];
@@ -578,21 +480,6 @@ fn a_signed_and_an_unsigned_int_compare_exactly() {
     let b =
         Column::ints(Ints::U8(Strided::from_slice(&unsigned)), Marking::Never).expect("unmarked");
     // As `i8`, 255 would read as -1, and as `u8`, -1 would read as 255.
-    assert_eq!(
-        outcomes_of_pair(a_with_b(Expr::Eq), a, b),
-        [NotMatched, Matched]
-    );
-}
-
-#[test]
-fn two_floats_compare_in_the_wider_type() {
-    let halves = [0.1f16, 2.0];
-    let doubles = [0.1f64, 2.0];
-    let a = Column::floats(Floats::F16(Strided::from_slice(&halves)), Marking::Never)
-        .expect("unmarked");
-    let b = Column::floats(Floats::F64(Strided::from_slice(&doubles)), Marking::Never)
-        .expect("unmarked");
-    // The `f16` nearest to 0.1 widens to an `f64` that is not 0.1.
     assert_eq!(
         outcomes_of_pair(a_with_b(Expr::Eq), a, b),
         [NotMatched, Matched]

@@ -44,4 +44,4 @@ field a number. It reads rules only and knows nothing about columns or types.
 `Planner::expr`, an arm in `bind_step` of `src/exec/bind.rs`, an arm in the
 reference interpreter of `tests/evaluation.rs`, and a case in the strategy
 `condition` of that file, which generates the rules that its property tests
-run.
+run, and entries in the fixture file of its subject in `conformance/`.

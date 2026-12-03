@@ -1,0 +1,695 @@
+[
+  {
+    "note": "An ordering with a missing value is unknown, so the rule does not match that record, as in SQL.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "gt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 7
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 9
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of `x > 5`: a record whose value is missing stays unknown and does not match, while a false comparison turns true.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "gt": [
+            {
+              "field": ["x"]
+            },
+            {
+              "int": 5
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 7
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 9
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "`eq` of an int field and an int literal follows integer order.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 4
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 5
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 6
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "`ne` of an int field and an int literal follows integer order.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "ne": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 4
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 5
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 6
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "`lt` of an int field and an int literal follows integer order.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "lt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 4
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 5
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 6
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "`le` of an int field and an int literal follows integer order.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "le": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 4
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 5
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 6
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "`gt` of an int field and an int literal follows integer order.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "gt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 4
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 5
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 6
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "`ge` of an int field and an int literal follows integer order.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "ge": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 4
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 5
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 6
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "A literal on the left of an ordering compares the same way: `5 < x`.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "lt": [
+          {
+            "int": 5
+          },
+          {
+            "field": ["x"]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 5
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 9
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "A literal outside the range of the field's int type still compares exactly: 300 is above every `u8`.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "lt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 300
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 0
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 200
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 255
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "A negative literal equals no unsigned value.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": -1
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 0
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 200
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 255
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "An int compares with a float literal as a number.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "gt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "float": 2.5
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 2
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 3
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "A float field equals an int literal of the same number.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 2
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 2.0
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 2.5
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "`-0.0` equals `0.0`, as in IEEE 754.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 0
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": -0.0
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 0.0
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "A float field compares with an int literal, also in half precision.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "ge": [
+          {
+            "field": ["x"]
+          },
+          {
+            "int": 2
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1.5
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 2.0
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": -3.0
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "Two float fields compare in the wider width: the `f16` nearest to 0.1, 0.0999755859375, is not 0.1.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["a"]
+          },
+          {
+            "field": ["b"]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "a": 0.0999755859375,
+          "b": 0.1
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "a": 2.0,
+          "b": 2.0
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "A negative int orders below every `u64`, also below one that no signed 64-bit int holds.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "lt": [
+          {
+            "field": ["a"]
+          },
+          {
+            "field": ["b"]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "a": -1,
+          "b": 3
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "a": 5,
+          "b": 18446744073709551615
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "a": 5,
+          "b": 5
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The same pair with the `u64` field on the left.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "ge": [
+          {
+            "field": ["b"]
+          },
+          {
+            "field": ["a"]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "a": -1,
+          "b": 3
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "a": 5,
+          "b": 18446744073709551615
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "a": 5,
+          "b": 5
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "An int field equals a float field of the same number.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["a"]
+          },
+          {
+            "field": ["b"]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "a": 2,
+          "b": 2.0
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "a": 3,
+          "b": 2.5
+        },
+        "outcome": "not matched"
+      }
+    ]
+  }
+]

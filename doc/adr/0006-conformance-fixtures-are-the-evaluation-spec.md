@@ -21,8 +21,19 @@ for the negated rule pins the unknown. The negated rule matches a record on
 which the rule gives false, and it does not match one on which the rule gives
 unknown (owner, 2026-11-14).
 
-The runner runs each entry as single records and as one batch, and both give
-the same outcomes (`adr/0037`).
+An entry holds the whole rule in its JSON form, with its expression as the
+tree (`adr/0033`), and no rule text, because a sensor receives the tree only
+(owner, 2026-12-03). The fixture files are JSON (owner, 2026-12-03). An
+expected fault names its kind, so the kinds of fault are part of the
+specification (owner, 2026-12-03). A field holds one type in all records of an
+entry (owner, 2026-12-03). `conformance/AGENTS.md` gives the properties of a
+file.
+
+The runner builds each entry in every column form that can hold its records:
+every number type that holds its values exactly, every marking that can
+express its nulls, every text layout and every list layout. It runs each form
+as single records and as one batch, and both give the expected outcomes
+(`adr/0037`) (owner, 2026-12-03).
 
 The runner checks that each rule validates, refuses a property it does not
 know, fails on an empty directory, and reports every mismatch when that stays
@@ -53,6 +64,6 @@ read unknown out of the engine.
 
 Every SDK must pass the fixtures. A question about semantics is answered by
 adding a fixture. An expectation can differ by source where a source says what
-"no value" is (`adr/0036`). The file format is fixed when the first fixtures are
-written. The conformance suite cites this record in its `AGENTS.md` when its
-directory is created with its first fixtures.
+"no value" is (`adr/0036`). A rule over a field that holds two types has no fixture
+until a column can hold a second type (`adr/0005`, `adr/0036`). The conformance
+suite cites this record in its `AGENTS.md`.

@@ -354,8 +354,13 @@ impl ListValues {
         }
     }
 
+    /// Returns the layout of the list column.
+    pub fn layout(&self) -> ListLayout {
+        self.layout
+    }
+
     /// Returns the scalar type of the elements.
-    fn scalar(&self) -> Scalar {
+    pub fn scalar(&self) -> Scalar {
         match self.elements {
             Elements::Ints(_) => Scalar::Int,
             Elements::Floats(_) => Scalar::Float,
