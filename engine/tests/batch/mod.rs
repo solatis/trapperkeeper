@@ -27,7 +27,8 @@ pub enum Width {
     F64,
 }
 
-/// The value of one field of a record, as the reference interpreter reads it.
+/// The value of one field of a record, as the reference interpreter of
+/// `evaluation.rs`, which evaluates one record at a time, reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     // Every int type fits in an `i128`, so the interpreter compares ints
@@ -54,8 +55,8 @@ pub fn float_as(x: f64, w: Width) -> f64 {
     }
 }
 
-/// Rounds `i` to the nearest float of width `w` in a single rounding, as
-/// the executor does. Converting to `f64` first and then to `f32` would
+/// Rounds `i`, an int literal of a rule, which is an `i64`, to the nearest
+/// float of width `w` in a single rounding, as the executor does. Converting to `f64` first and then to `f32` would
 /// round twice, which can give a different value.
 #[expect(
     clippy::cast_precision_loss,
@@ -76,8 +77,8 @@ pub enum Elements {
     Floats(Vec<f64>),
     // One byte per element, where a byte that is not zero is true.
     Bools(Vec<u8>),
-    // The texts, and their bytes end to end with the offsets of each text,
-    // which an offsets layout of the elements reads.
+    // The texts, their bytes end to end, and the end of each text in those
+    // bytes after a 0 in front, which a column of the texts reads as offsets.
     Texts(Vec<String>, Vec<u8>, Vec<u32>),
 }
 
@@ -106,14 +107,19 @@ pub fn texts_elements(texts: impl IntoIterator<Item = String>) -> Elements {
     Elements::Texts(texts, bytes, ends)
 }
 
-/// How a list field lays out its records: in one element column with offsets,
-/// or with an offset and a size per record, in one of four offset types, with
-/// the same number of elements per record, or as one column per record.
+/// How a list field lays out its records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListLayout {
+    /// The elements of all records in one column, with the end of each
+    /// record as an offset of the given type, as in an Arrow list array.
     Offsets(OffsetType),
+    /// The elements of all records in one column, with a start and a size of
+    /// the given type per record, as in an Arrow list view.
     Sized(OffsetType),
+    /// The same number of elements in every record, as in a two-dimensional
+    /// numpy array.
     Fixed,
+    /// One column per record, as in a numpy array of dtype `object`.
     PerRecord,
 }
 
@@ -154,19 +160,22 @@ impl OffsetSets {
 /// The values of a list field: the elements of all records in one element
 /// column, which elements have a value, where each record's elements lie, and
 /// the layout its column takes. A sized layout keeps its records in reverse
-/// order in the element column.
+/// order in the element column, so that its starts descend, which the other
+/// layouts never test.
 #[derive(Debug, Clone)]
 pub struct ListValues {
     elements: Elements,
     // One byte per element, 1 for an element without a value.
     mask: Vec<u8>,
     // The index of the first element of each record, and the number of its
-    // elements. A sized layout borrows both.
+    // elements, which `range` reads.
     starts: Vec<usize>,
     sizes: Vec<usize>,
     // The ends of the records in the element column, with a 0 in front, as an
     // offsets layout reads them. They ascend in every layout but the sized one.
     ends: OffsetSets,
+    // `starts` and `sizes` in the four offset types, which a sized layout
+    // borrows.
     sized: (OffsetSets, OffsetSets),
     layout: ListLayout,
 }
@@ -181,9 +190,10 @@ impl ListValues {
         // column, then records where each record's elements lie.
         //
         // 1. It finds the elements of each record in the order they arrive.
-        // 2. It stores the records in reverse order for the sized layout and in
-        //    record order for the others. Sized lists may lie in any order, and
-        //    records stored back to front give offsets that descend.
+        // 2. It stores the elements and their mask bytes record by record, in
+        //    reverse order for the sized layout and in record order for the
+        //    others. Sized lists may lie in any order, and records stored back
+        //    to front give starts that descend.
         // 3. It records the start of each record in the stored elements, and
         //    the ends and sizes in the four offset types.
 
@@ -209,6 +219,8 @@ impl ListValues {
             _ => (0..sizes.len()).collect(),
         };
         let indexes: Vec<usize> = order.iter().flat_map(|&r| given[r].clone()).collect();
+        let stored = elements.pick(&indexes);
+        let mask = indexes.iter().map(|&i| u8::from(!present[i])).collect();
 
         // 3. record where each record lies
         let mut starts = vec![0; sizes.len()];
@@ -221,8 +233,8 @@ impl ListValues {
             .chain(starts.iter().zip(sizes).map(|(s, n)| s + n))
             .collect();
         Self {
-            elements: elements.pick(&indexes),
-            mask: indexes.iter().map(|&i| u8::from(!present[i])).collect(),
+            elements: stored,
+            mask,
             ends: OffsetSets::new(&ends),
             sized: (OffsetSets::new(&starts), OffsetSets::new(sizes)),
             starts,
@@ -236,7 +248,9 @@ impl ListValues {
         self.starts[row]..self.starts[row] + self.sizes[row]
     }
 
-    /// Builds the column of the elements in `range`.
+    /// Builds the column of the elements in `range`. The element column has
+    /// one form per scalar type, because the entries of scalar fields pin the
+    /// other forms.
     pub fn elements(&self, range: std::ops::Range<usize>) -> Column<'_> {
         let marking = Marking::ByteMask(Strided::from_slice(&self.mask[range.clone()]));
         let column = match &self.elements {
@@ -251,6 +265,9 @@ impl ListValues {
                 // SAFETY: the bytes are the texts end to end, which are UTF-8,
                 // and the ends of the texts in the range are in order inside
                 // the bytes.
+                // A range of n texts has n + 1 ends, so the slice includes
+                // `range.end`. The first end is where the first text of the
+                // range starts, and an offsets layout reads from there.
                 let texts =
                     unsafe { Offsets::new(&ends[range.start..=range.end], Utf8::new(bytes)) };
                 Column::text(Text::Offsets(AnyOffsets::U32(texts)), marking)
@@ -274,7 +291,7 @@ impl ListValues {
 
     /// Returns the list layout over `columns`, which `lend` gave.
     pub fn list<'a>(&'a self, columns: &'a [Column<'a>]) -> List<'a> {
-        let (starts, sizes) = &self.sized;
+        let (sized_starts, sized_sizes) = &self.sized;
         match self.layout {
             ListLayout::PerRecord => {
                 // `PerRecord::new` takes the shape of the records' columns,
@@ -284,6 +301,8 @@ impl ListValues {
                     scalar: self.scalar(),
                     depth: 0,
                 };
+                // Every record's column comes from the same elements, so all of
+                // them have this shape and `new` cannot fail.
                 List::PerRecord(PerRecord::new(columns, shape).expect("one shape"))
             }
             // SAFETY: the ends start at 0, ascend, and end at the number of
@@ -302,18 +321,26 @@ impl ListValues {
             // same sizes.
             ListLayout::Sized(t) => List::Sized(unsafe {
                 match t {
-                    OffsetType::I32 => {
-                        AnySized::I32(SizedLists::new(&starts.i32s, &sizes.i32s, &columns[0]))
-                    }
-                    OffsetType::I64 => {
-                        AnySized::I64(SizedLists::new(&starts.i64s, &sizes.i64s, &columns[0]))
-                    }
-                    OffsetType::U32 => {
-                        AnySized::U32(SizedLists::new(&starts.u32s, &sizes.u32s, &columns[0]))
-                    }
-                    OffsetType::U64 => {
-                        AnySized::U64(SizedLists::new(&starts.u64s, &sizes.u64s, &columns[0]))
-                    }
+                    OffsetType::I32 => AnySized::I32(SizedLists::new(
+                        &sized_starts.i32s,
+                        &sized_sizes.i32s,
+                        &columns[0],
+                    )),
+                    OffsetType::I64 => AnySized::I64(SizedLists::new(
+                        &sized_starts.i64s,
+                        &sized_sizes.i64s,
+                        &columns[0],
+                    )),
+                    OffsetType::U32 => AnySized::U32(SizedLists::new(
+                        &sized_starts.u32s,
+                        &sized_sizes.u32s,
+                        &columns[0],
+                    )),
+                    OffsetType::U64 => AnySized::U64(SizedLists::new(
+                        &sized_starts.u64s,
+                        &sized_sizes.u64s,
+                        &columns[0],
+                    )),
                 }
             }),
             // Every record holds the same number of elements, so that number
@@ -395,8 +422,10 @@ pub enum Values {
     List(Box<ListValues>),
 }
 
-/// The borrowed buffers of a field whose column borrows parts that the field
-/// does not hold itself.
+/// The parts that the column of a text or list field borrows and that the
+/// field builds only on demand: the pieces, which point at each text, and
+/// the list of long-text buffers of a text column, and the element columns of
+/// a list column.
 pub enum Lent<'a> {
     Texts(LentTexts<'a>),
     // The element column of a list layout, or one column per record.
@@ -412,8 +441,8 @@ pub enum Mark {
     ByteMask,
 }
 
-/// One field: its values, the stride of its buffer, which rows have a value,
-/// and the bitmap and the byte mask that say so.
+/// One field: its values, the stride of its buffer, which records have a
+/// value, and the bitmap and the byte mask that say so.
 #[derive(Debug, Clone)]
 pub struct Field {
     pub values: Values,
@@ -459,8 +488,8 @@ impl Field {
             Mark::Bitmap(offset) => packed(&present, offset),
             _ => Vec::new(),
         };
-        // Every field keeps the byte mask, so a batch of one of its records can
-        // build its own.
+        // Every field builds the byte mask, which `column` hands over when the
+        // marking is a byte mask.
         let byte_mask = present.iter().map(|&p| u8::from(!p)).collect();
         Self {
             values,
@@ -476,7 +505,8 @@ impl Field {
     /// `None` for a field of any other type. A text column borrows the pieces
     /// and the list of buffers that `LentTexts` holds, and a list column
     /// borrows its element columns, so they must live longer than the column,
-    /// and `column` cannot make them itself.
+    /// and `column` cannot make them itself. A piece points at the bytes of
+    /// one text.
     pub fn lend(&self) -> Option<Lent<'_>> {
         match &self.values {
             Values::Text(_, _, buffers) => Some(Lent::Texts(buffers.lend())),
@@ -510,6 +540,8 @@ impl Field {
             Values::F32(v) => Column::floats(Floats::F32(strided(v, s, rows)), marking),
             Values::F64(v) => Column::floats(Floats::F64(strided(v, s, rows)), marking),
             Values::BoolBytes(v) => Column::booleans(Booleans::Bytes(strided(v, s, rows)), marking),
+            // A bit-packed column has one bit per record and no stride, and its
+            // bits start at bit 0, as `bool_columns` packs them.
             Values::BoolBits(_, bytes) => Column::booleans(
                 Booleans::Bits(Bits::new(bytes, 0, rows).expect("one bit per row")),
                 marking,
@@ -550,13 +582,15 @@ impl Field {
             Values::U16(v) => Value::Int(v[at].into()),
             Values::U32(v) => Value::Int(v[at].into()),
             Values::U64(v) => Value::Int(v[at].into()),
-            // A NaN is a null in every source.
+            // A NaN is a null in every source, such as Arrow or numpy
+            // (ADR-0005).
             Values::F16(v) => float(v[at].into(), Width::F16),
             Values::F32(v) => float(v[at].into(), Width::F32),
             Values::F64(v) => float(v[at], Width::F64),
             Values::BoolBytes(v) => Value::Bool(v[at] != 0),
             // A bit-packed field has a step of 1, so its row is its index.
             Values::BoolBits(bools, _) => Value::Bool(bools[row]),
+            // A text or list field has a step of 1, so its row is its index.
             Values::Text(texts, ..) => Value::Text(texts[row].clone()),
             Values::List(l) => Value::List(l.record(row)),
         }
@@ -567,7 +601,9 @@ impl Field {
     pub fn alone(&self, row: usize) -> Self {
         let at = row * self.step;
         // The one-row buffer keeps the stride, so it holds the value and the
-        // filler values after it.
+        // `step - 1` values of the other slots after it. A field holds `step`
+        // values for every record, the last one included, so the span lies
+        // inside the buffer.
         let span = at..at + self.step;
         let values = match &self.values {
             Values::I8(v) => Values::I8(v[span].to_vec()),
@@ -584,9 +620,9 @@ impl Field {
             Values::BoolBytes(v) => Values::BoolBytes(v[span].to_vec()),
             // A bit-packed field has a step of 1, so its row is its index.
             Values::BoolBits(b, _) => Values::BoolBits(vec![b[row]], packed(&[b[row]], 0)),
-            // The one-row buffers take their cell width from this text alone.
-            // Bind only knows that the column holds texts, so the bound
-            // program still runs over them.
+            // The fixed-width cells of the one-row buffers are as wide as this
+            // text alone. Bind keeps the type and the layout kind of a column
+            // and not its width, so the bound program still runs over them.
             Values::Text(texts, layout, _) => {
                 let one = [texts[row].clone()];
                 Values::Text(one.to_vec(), *layout, TextBuffers::new(&one, *layout))
