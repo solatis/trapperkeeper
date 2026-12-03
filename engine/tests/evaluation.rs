@@ -1,11 +1,11 @@
-//! Tests of the executor. The first part runs rules over columns built by
-//! hand, for what a fixture of `conformance/` cannot express: a NaN, a float
-//! literal that rounds to the width of its column, a chosen pair of column
-//! types side by side, such as `i8` and `u8`, a strided column, a batch that
-//! `run` refuses because its column type differs from the bind, and one
-//! program on two schemas. The second part generates random rules and batches and checks
-//! that the executor agrees with a simple reference interpreter, which
-//! evaluates one record at a time.
+//! Tests of the executor. The first part runs rules over columns built by hand,
+//! for what a fixture of `conformance/` cannot express: a NaN, a float literal
+//! that rounds to the width of its column, a chosen pair of column types side
+//! by side, such as `i8` and `u8`, a strided column, a batch that `run` refuses
+//! because its column type differs from the bind, and one program on two
+//! schemas. The second part generates random rules and batches and checks that
+//! the executor agrees with a simple reference interpreter, which evaluates one
+//! record at a time.
 
 // The half-precision column holds nightly's `f16` (ADR-0036).
 #![feature(f16)]
