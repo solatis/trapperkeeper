@@ -1,6 +1,6 @@
 # 0006. Conformance fixtures are the evaluation spec
 
-Date: 2026-11-14.
+Date: 2026-12-03.
 
 ## Context
 
@@ -29,15 +29,15 @@ specification (owner, 2026-12-03). A field holds one type in all records of an
 entry (owner, 2026-12-03). `conformance/AGENTS.md` gives the properties of a
 file.
 
-A column form is a column type, layout and marking, as
-`conformance/AGENTS.md` explains. The runner builds each entry in every column
-form that can hold its records: every number type that holds its values and
-the literals of its rule exactly, every marking that can express its nulls,
-one setting of every text layout that holds its texts, and every list layout.
-It runs each form as single records and as one batch, and both give the
-expected outcomes (`adr/0037`) (owner, 2026-12-03). Batch `i` gives each field of an entry
-its form `i`, modulo the number of its forms, so each form of each field runs
-and not every pair of forms of two fields meets (owner, 2026-12-03).
+A column form is a column type, layout and marking, as `conformance/AGENTS.md`
+explains. The runner builds each entry in every column form that can hold its
+records: every number type that holds its values and the literals of its rule
+exactly, every marking that can express its nulls, one setting of every text
+layout that holds its texts, and every list layout. It runs each form as single
+records and as one batch, and both give the expected outcomes (`adr/0037`)
+(owner, 2026-12-03). Batch `i` gives each field of an entry its form `i`,
+modulo the number of its forms. Every form of every field runs at least once,
+and two fields do not meet in every pair of their forms (owner, 2026-12-03).
 
 The runner checks that each rule validates, refuses a property it does not
 know, fails on an empty directory, and reports every mismatch when that stays
@@ -68,6 +68,6 @@ read unknown out of the engine.
 
 Every SDK must pass the fixtures. A question about semantics is answered by
 adding a fixture. An expectation can differ by source where a source says what
-"no value" is (`adr/0036`). A rule over a field that holds two types has no fixture
-until a column can hold a second type (`adr/0005`, `adr/0036`). The conformance
-suite cites this record in its `AGENTS.md`.
+"no value" is (`adr/0036`). A rule over a field that holds two types has no
+fixture until a column can hold a second type (`adr/0005`, `adr/0036`). The
+conformance suite cites this record in its `AGENTS.md`.

@@ -1,6 +1,6 @@
 # 0043. How code is commented
 
-Date: 2026-11-21.
+Date: 2026-12-03.
 
 ## Context
 
