@@ -1,13 +1,15 @@
 [
   {
-    "note": "An ordering with a missing value is unknown, so the rule does not match that record, as in SQL.",
+    "note": "`x > 5` is unknown where `x` is missing, so the rule does not match that record, as in SQL.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "gt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 5
@@ -41,7 +43,7 @@
     ]
   },
   {
-    "note": "The negation of `x > 5`: a record whose value is missing stays unknown and does not match, while a false comparison turns true.",
+    "note": "`not (x > 5)`: a false comparison turns true, and the record whose `x` is missing stays unknown and does not match.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -49,7 +51,9 @@
         "not": {
           "gt": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "int": 5
@@ -84,14 +88,16 @@
     ]
   },
   {
-    "note": "`eq` of an int field and an int literal follows integer order.",
+    "note": "`x == 5` over the ints 4, 5 and 6, in every int type that holds them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 5
@@ -121,14 +127,16 @@
     ]
   },
   {
-    "note": "`ne` of an int field and an int literal follows integer order.",
+    "note": "`x != 5` over the ints 4, 5 and 6, in every int type that holds them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "ne": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 5
@@ -158,14 +166,16 @@
     ]
   },
   {
-    "note": "`lt` of an int field and an int literal follows integer order.",
+    "note": "`x < 5` over the ints 4, 5 and 6, in every int type that holds them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "lt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 5
@@ -195,14 +205,16 @@
     ]
   },
   {
-    "note": "`le` of an int field and an int literal follows integer order.",
+    "note": "`x <= 5` over the ints 4, 5 and 6, in every int type that holds them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "le": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 5
@@ -232,14 +244,16 @@
     ]
   },
   {
-    "note": "`gt` of an int field and an int literal follows integer order.",
+    "note": "`x > 5` over the ints 4, 5 and 6, in every int type that holds them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "gt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 5
@@ -269,14 +283,16 @@
     ]
   },
   {
-    "note": "`ge` of an int field and an int literal follows integer order.",
+    "note": "`x >= 5` over the ints 4, 5 and 6, in every int type that holds them.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "ge": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 5
@@ -306,7 +322,7 @@
     ]
   },
   {
-    "note": "A literal on the left of an ordering compares the same way: `5 < x`.",
+    "note": "`5 < x` with the literal on the left gives what `x > 5` gives.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -316,7 +332,9 @@
             "int": 5
           },
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -343,14 +361,16 @@
     ]
   },
   {
-    "note": "A literal outside the range of the field's int type still compares exactly: 300 is above every `u8`.",
+    "note": "`x < 300` compares exactly where 300 lies outside the type of the column, as on the `u8` column that the runner builds for the values 0 to 255.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "lt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 300
@@ -380,14 +400,16 @@
     ]
   },
   {
-    "note": "A negative literal equals no unsigned value.",
+    "note": "`x == -1` is false on every unsigned column, such as the `u8` column for the values 0 to 255, and the literal does not wrap to 255.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": -1
@@ -417,14 +439,16 @@
     ]
   },
   {
-    "note": "An int compares with a float literal as a number.",
+    "note": "`x > 2.5` over an int field compares the ints with the float literal as numbers.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "gt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "float": 2.5
@@ -448,14 +472,16 @@
     ]
   },
   {
-    "note": "A float field equals an int literal of the same number.",
+    "note": "`x == 2` over a float field: the float 2.0 equals the int literal 2.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 2
@@ -479,14 +505,16 @@
     ]
   },
   {
-    "note": "A float literal compares exactly with the value of the field: 0.0999755859375 is below 0.1, although `f16` would round 0.1 to it.",
+    "note": "`x < 0.1` compares the literal exactly with the value of the field, so 0.0999755859375 is below 0.1, although `f16` would round 0.1 down to 0.0999755859375.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "lt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "float": 0.1
@@ -510,14 +538,16 @@
     ]
   },
   {
-    "note": "`-0.0` equals `0.0`, as in IEEE 754.",
+    "note": "`x == 0` over a float field matches both `-0.0` and `0.0`, as in IEEE 754.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 0
@@ -541,14 +571,16 @@
     ]
   },
   {
-    "note": "A float field compares with an int literal, also in half precision.",
+    "note": "`x >= 2` over the floats 1.5, 2.0 and -3.0, which `f16` holds exactly, so the runner also builds the half-precision column.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "ge": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 2
@@ -578,17 +610,21 @@
     ]
   },
   {
-    "note": "Two float fields compare in the wider width: the `f16` nearest to 0.1, 0.0999755859375, is not 0.1.",
+    "note": "`a == b` compares two float fields in the wider width: `a` holds 0.0999755859375, the `f16` nearest to 0.1, which is not the 0.1 of `b`.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["a"]
+            "field": [
+              "a"
+            ]
           },
           {
-            "field": ["b"]
+            "field": [
+              "b"
+            ]
           }
         ]
       }
@@ -611,17 +647,21 @@
     ]
   },
   {
-    "note": "A negative int orders below every `u64`, also below one that no signed 64-bit int holds.",
+    "note": "`a < b` orders a negative int below every `u64`, also below 18446744073709551615, which no signed 64-bit int holds.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "lt": [
           {
-            "field": ["a"]
+            "field": [
+              "a"
+            ]
           },
           {
-            "field": ["b"]
+            "field": [
+              "b"
+            ]
           }
         ]
       }
@@ -637,6 +677,13 @@
       {
         "values": {
           "a": 5,
+          "b": 18446744073709551615
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "a": -1,
           "b": 18446744073709551615
         },
         "outcome": "matched"
@@ -651,17 +698,21 @@
     ]
   },
   {
-    "note": "The same pair with the `u64` field on the left.",
+    "note": "`b >= a` is the pair of `a < b` with the `u64` field on the left.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "ge": [
           {
-            "field": ["b"]
+            "field": [
+              "b"
+            ]
           },
           {
-            "field": ["a"]
+            "field": [
+              "a"
+            ]
           }
         ]
       }
@@ -683,6 +734,13 @@
       },
       {
         "values": {
+          "a": -1,
+          "b": 18446744073709551615
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
           "a": 5,
           "b": 5
         },
@@ -691,17 +749,21 @@
     ]
   },
   {
-    "note": "An int field equals a float field of the same number.",
+    "note": "`a == b` over an int field and a float field: 2 equals 2.0, and 3 does not equal 2.5.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["a"]
+            "field": [
+              "a"
+            ]
           },
           {
-            "field": ["b"]
+            "field": [
+              "b"
+            ]
           }
         ]
       }
