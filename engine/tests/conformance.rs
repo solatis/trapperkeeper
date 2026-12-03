@@ -1,7 +1,8 @@
-//! Runs the fixtures of `conformance/` against the engine. Each entry runs in
-//! every column form that can hold its records, as one batch and as single
-//! records, and every record must get the outcome that the entry expects
-//! (ADR-0006).
+//! Runs the fixtures of `conformance/` against the engine. Each field of an
+//! entry runs in every column form that can hold its values, as one batch and
+//! as single records, and every record must get the outcome that the entry
+//! expects (ADR-0006). The forms of two fields are paired by their index, so
+//! not every pair of forms meets.
 
 // The runner builds half-precision columns (ADR-0036).
 #![feature(f16)]
@@ -326,8 +327,8 @@ fn number_literals(e: &Expr) -> Vec<Expr> {
 }
 
 /// Returns the float columns of `floats`: `f64`, and `f16` and `f32` where
-/// every value and every literal in `literals` converts to that width and
-/// back to itself.
+/// every value converts to that width and back to itself, and every literal
+/// in `literals` rounds to that width as it rounds to `f64`.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a width is built only where its values convert back exactly"
@@ -659,7 +660,7 @@ impl fmt::Display for Mismatch {
 fn form_name(f: &Field) -> String {
     // The matches name every variant of `Values`, `ListLayout` and `Mark`
     // without a wildcard, so a new variant stops the runner from compiling
-    // until the runner names it and builds it.
+    // until the runner names it. The builders above still have to build it.
     let values = match &f.values {
         Values::I8(_) => "i8".to_owned(),
         Values::I16(_) => "i16".to_owned(),
@@ -729,9 +730,9 @@ fn merge_mismatches(raw: Vec<Mismatch>) -> Vec<Mismatch> {
 }
 
 /// Runs the entry in every form and returns each record whose outcome
-/// differs from the expected one. Returns a refusal when the rule does not
-/// validate, does not plan or bind, when a field fits no column, or when the
-/// entry has no records.
+/// differs from the expected one. Returns a refusal when `refusal_of` refuses
+/// the entry, when the rule does not plan or bind, or when a field fits no
+/// column.
 fn check_entry(e: &Entry) -> Result<Vec<Mismatch>, Refusal> {
     // The function holds the rule to the checks a sensor relies on, plans it
     // once, and runs each batch of forms as one batch and as single records.
