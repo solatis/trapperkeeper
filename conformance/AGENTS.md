@@ -8,13 +8,14 @@ engine's runner is `engine/tests/conformance.rs`, which `cargo test` runs.
 
 **Map**:
 
-| File              | What                                                                                      | When to read                                           |
-| ----------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `numbers.json`    | comparisons of ints and floats, with literals and between two fields                      | how numbers of different types compare                 |
-| `booleans.json`   | a boolean field as a condition, comparisons of booleans, and values that are no condition | what a non-boolean does as a condition                 |
-| `nulls.json`      | null tests, missing keys, and fields that no record holds                                 | when a value is a null, and what a null test gives     |
-| `texts.json`      | equality and ordering of texts                                                            | how texts compare, and why an ordering of texts faults |
-| `membership.json` | `in` and `not in` with a written list                                                     | what a list with `None` matches                        |
+| File              | What                                                                                      | When to read                                              |
+| ----------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `numbers.json`    | comparisons of ints and floats, with literals and between two fields                      | how numbers of different types compare                    |
+| `booleans.json`   | a boolean field as a condition, comparisons of booleans, and values that are no condition | what a non-boolean does as a condition                    |
+| `nulls.json`      | null tests, missing keys, and fields that no record holds                                 | when a value is a null, and what a null test gives        |
+| `texts.json`      | equality and ordering of texts                                                            | how texts compare, and why an ordering of texts faults    |
+| `membership.json` | `in` and `not in` with a written list                                                     | what a list with `None` matches                           |
+| `search.json`     | `in` and `not in` with a field on the right, over texts and lists                         | substring search, and the search of a list for an element |
 
 **Invariants**:
 

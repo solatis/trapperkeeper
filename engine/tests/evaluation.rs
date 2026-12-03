@@ -23,8 +23,7 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use trapperkeeper_engine::Rule;
 use trapperkeeper_engine::column::{
-    AnyOffsets, Bits, Booleans, Column, Fixed, Floats, Ints, List, Marking, Offsets, Piece,
-    Strided, Text, Units,
+    Booleans, Column, Fixed, Floats, Ints, Marking, Piece, Strided, Text, Units,
 };
 use trapperkeeper_engine::exec::{BindError, Fault, Outcome, SchemaMismatch};
 use trapperkeeper_engine::expr::{Expr, Segment};
@@ -36,8 +35,7 @@ use batch::{
     texts_elements,
 };
 use common::{
-    BINARY, MAX_ROWS, NUMERIC, OffsetType, TextBuffers, TextLayout, column_text, observing, packed,
-    text_layout,
+    BINARY, MAX_ROWS, NUMERIC, OffsetType, TextBuffers, column_text, observing, packed, text_layout,
 };
 
 /// Builds the expression for the field `x`.
@@ -190,86 +188,6 @@ fn a_utf8_text_equals_its_utf32_cells() {
     assert_eq!(
         outcomes_of_pair(a_with_b(Expr::Ne), utf32, utf8),
         [NotMatched, NotMatched, Matched]
-    );
-}
-
-/// Builds the expression `needle in x`.
-fn in_x(needle: Expr) -> Expr {
-    Expr::In(Box::new(needle), Box::new(x()))
-}
-
-#[test]
-fn a_text_literal_is_found_in_utf8_and_utf32_cells() {
-    // `é` is two bytes in UTF-8 and one unit in UTF-32, so each layout finds
-    // it in its own encoding. `cafe` holds a plain `e`, which neither
-    // encoding takes for `é`.
-    let texts = ["caf\u{e9}".to_string(), "cafe".to_string()];
-    let rule = || in_x(Expr::Text("\u{e9}".into()));
-    let pieces = TextBuffers::new(&texts, TextLayout::Pieces { step: 1 });
-    // With one unit of slack, every cell ends in a zero unit, which the
-    // search must not take for part of the text.
-    let cells = TextBuffers::new(&texts, TextLayout::Utf32 { slack: 1, step: 1 });
-    for buffers in [pieces, cells] {
-        let lent = buffers.lend();
-        let column = Column::text(lent.text(), Marking::Never).expect("unmarked");
-        assert_eq!(outcomes(rule(), Some(column)), [Matched, NotMatched]);
-    }
-}
-
-#[test]
-fn an_empty_needle_is_found_in_every_text() {
-    let pieces = [Piece::new(""), Piece::new("abc"), Piece::new("x")];
-    let bitmap = packed(&[true, true, false], 0);
-    let marking = Marking::Bitmap(Bits::new(&bitmap, 0, 3).expect("one bit per row"));
-    let column = Column::text(Text::Pieces(Strided::from_slice(&pieces)), marking)
-        .expect("one bit per text");
-    // The empty text holds the empty needle too, as `"" in ""` is true in
-    // Python. The third row has no text, so its search is unknown.
-    assert_eq!(
-        outcomes(in_x(Expr::Text(String::new())), Some(column)),
-        [Matched, Matched, NotMatched]
-    );
-}
-
-#[test]
-fn a_needle_of_another_type_matches_no_element() {
-    // Three records: `[1, 2]`, `[]` and `[None]`.
-    let values = [1i64, 2, 0];
-    let mask = [0u8, 0, 1];
-    let ends = [0u64, 2, 2, 3];
-    let elements = Column::ints(
-        Ints::I64(Strided::from_slice(&values)),
-        Marking::ByteMask(Strided::from_slice(&mask)),
-    )
-    .expect("one mask byte per element");
-    // SAFETY: the ends are in order, start at 0 and end at the number of
-    // elements.
-    let layout = unsafe { Offsets::new(&ends, &elements) };
-    let column =
-        Column::list(List::Offsets(AnyOffsets::U64(layout)), Marking::Never).expect("unmarked");
-    let not_in = Expr::NotIn(Box::new(Expr::Text("a".into())), Box::new(x()));
-    // A text never equals an int, so the search is false where every
-    // element has a value, also for the empty list. The null element of the
-    // third record could be anything, so the search is unknown there, and
-    // so is its `not in`.
-    assert_eq!(
-        outcomes(not_in, Some(column)),
-        [Matched, Matched, NotMatched]
-    );
-}
-
-#[test]
-fn a_number_in_a_text_faults() {
-    let pieces = [Piece::new("5"), Piece::new("x")];
-    let bitmap = packed(&[true, false], 0);
-    let marking = Marking::Bitmap(Bits::new(&bitmap, 0, 2).expect("one bit per row"));
-    let column = Column::text(Text::Pieces(Strided::from_slice(&pieces)), marking)
-        .expect("one bit per text");
-    // The second row has no text, so its search is unknown and does not
-    // fault.
-    assert_eq!(
-        outcomes(in_x(Expr::Int(5)), Some(column)),
-        [NotEvaluated(Fault::Incompatible), NotMatched]
     );
 }
 
@@ -708,26 +626,6 @@ fn number(e: &Expr) -> f64 {
         Expr::Float(x) => *x,
         _ => unreachable!("a generated literal is a number"),
     }
-}
-
-#[test]
-fn none_in_a_list_finds_a_null_element() {
-    // The records are `[1, None]`, `[2]` and `[]`.
-    let elements = Elements::Ints(vec![1, 0, 2]);
-    let layout = ListLayout::Offsets(OffsetType::U64);
-    let values = ListValues::new(&elements, &[true, false, true], &[2, 1, 0], layout);
-    let columns = values.lend();
-    let list = Column::list(values.list(&columns), Marking::Never).expect("unmarked");
-    // `None in y` is true where an element is a null and false elsewhere,
-    // also for the empty list, so it is never unknown on a list.
-    assert_eq!(
-        outcomes(in_x(Expr::None), Some(list)),
-        [Matched, NotMatched, NotMatched]
-    );
-    assert_eq!(
-        outcomes(Expr::NotIn(Box::new(Expr::None), Box::new(x())), Some(list)),
-        [NotMatched, Matched, Matched]
-    );
 }
 
 #[test]
