@@ -27,6 +27,10 @@ each word means in a fixture.
 - A file is a JSON array of entries. An entry has three properties. `note`
   says in words what the entry pins. `rule` is a whole rule in its JSON form,
   with the expression as a tree (ADR-0033). `records` lists the records.
+- A file puts each record and each property of a rule on one line of its
+  own, so that a reader sees an entry's records as a table. A JSON formatter
+  such as prettier spreads them over many lines, and no formatter runs on
+  these files.
 - A record has two properties. `values` is a JSON object with the record's
   fields. `outcome` is `"matched"`, `"not matched"` or `{"fault": "<kind>"}`,
   where the kind is one of the three faults of ADR-0005. A runner fails on any

@@ -4,28 +4,11 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "eq": [
-          {
-            "field": ["x"]
-          },
-          {
-            "int": 1
-          }
-        ]
-      }
+      "expression": {"eq": [{"field": ["x"]}, {"int": 1}]}
     },
     "records": [
-      {
-        "values": {
-          "x": "a"
-        },
-        "outcome": "not matched"
-      },
-      {
-        "values": {},
-        "outcome": "not matched"
-      }
+      {"values": {"x": "a"}, "outcome": "not matched"},
+      {"values": {}, "outcome": "not matched"}
     ]
   },
   {
@@ -33,30 +16,11 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "not": {
-          "eq": [
-            {
-              "field": ["x"]
-            },
-            {
-              "int": 1
-            }
-          ]
-        }
-      }
+      "expression": {"not": {"eq": [{"field": ["x"]}, {"int": 1}]}}
     },
     "records": [
-      {
-        "values": {
-          "x": "a"
-        },
-        "outcome": "matched"
-      },
-      {
-        "values": {},
-        "outcome": "not matched"
-      }
+      {"values": {"x": "a"}, "outcome": "matched"},
+      {"values": {}, "outcome": "not matched"}
     ]
   },
   {
@@ -64,28 +28,11 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "ne": [
-          {
-            "field": ["x"]
-          },
-          {
-            "int": 1
-          }
-        ]
-      }
+      "expression": {"ne": [{"field": ["x"]}, {"int": 1}]}
     },
     "records": [
-      {
-        "values": {
-          "x": "a"
-        },
-        "outcome": "matched"
-      },
-      {
-        "values": {},
-        "outcome": "not matched"
-      }
+      {"values": {"x": "a"}, "outcome": "matched"},
+      {"values": {}, "outcome": "not matched"}
     ]
   },
   {
@@ -93,30 +40,11 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "not": {
-          "ne": [
-            {
-              "field": ["x"]
-            },
-            {
-              "int": 1
-            }
-          ]
-        }
-      }
+      "expression": {"not": {"ne": [{"field": ["x"]}, {"int": 1}]}}
     },
     "records": [
-      {
-        "values": {
-          "x": "a"
-        },
-        "outcome": "not matched"
-      },
-      {
-        "values": {},
-        "outcome": "not matched"
-      }
+      {"values": {"x": "a"}, "outcome": "not matched"},
+      {"values": {}, "outcome": "not matched"}
     ]
   },
   {
@@ -124,30 +52,11 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "lt": [
-          {
-            "field": ["x"]
-          },
-          {
-            "text": "b"
-          }
-        ]
-      }
+      "expression": {"lt": [{"field": ["x"]}, {"text": "b"}]}
     },
     "records": [
-      {
-        "values": {
-          "x": "a"
-        },
-        "outcome": {
-          "fault": "unordered"
-        }
-      },
-      {
-        "values": {},
-        "outcome": "not matched"
-      }
+      {"values": {"x": "a"}, "outcome": {"fault": "unordered"}},
+      {"values": {}, "outcome": "not matched"}
     ]
   },
   {
@@ -155,32 +64,11 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "not": {
-          "lt": [
-            {
-              "field": ["x"]
-            },
-            {
-              "text": "b"
-            }
-          ]
-        }
-      }
+      "expression": {"not": {"lt": [{"field": ["x"]}, {"text": "b"}]}}
     },
     "records": [
-      {
-        "values": {
-          "x": "a"
-        },
-        "outcome": {
-          "fault": "unordered"
-        }
-      },
-      {
-        "values": {},
-        "outcome": "not matched"
-      }
+      {"values": {"x": "a"}, "outcome": {"fault": "unordered"}},
+      {"values": {}, "outcome": "not matched"}
     ]
   },
   {
@@ -188,42 +76,13 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "eq": [
-          {
-            "field": ["x"]
-          },
-          {
-            "text": "caf\u00e9"
-          }
-        ]
-      }
+      "expression": {"eq": [{"field": ["x"]}, {"text": "caf\u00e9"}]}
     },
     "records": [
-      {
-        "values": {
-          "x": "caf\u00e9"
-        },
-        "outcome": "matched"
-      },
-      {
-        "values": {
-          "x": "cafe"
-        },
-        "outcome": "not matched"
-      },
-      {
-        "values": {
-          "x": ""
-        },
-        "outcome": "not matched"
-      },
-      {
-        "values": {
-          "x": "\ud83d\ude00"
-        },
-        "outcome": "not matched"
-      }
+      {"values": {"x": "caf\u00e9"}, "outcome": "matched"},
+      {"values": {"x": "cafe"}, "outcome": "not matched"},
+      {"values": {"x": ""}, "outcome": "not matched"},
+      {"values": {"x": "\ud83d\ude00"}, "outcome": "not matched"}
     ]
   },
   {
@@ -231,30 +90,11 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "eq": [
-          {
-            "field": ["x"]
-          },
-          {
-            "text": "a\u0000b"
-          }
-        ]
-      }
+      "expression": {"eq": [{"field": ["x"]}, {"text": "a\u0000b"}]}
     },
     "records": [
-      {
-        "values": {
-          "x": "a\u0000b"
-        },
-        "outcome": "matched"
-      },
-      {
-        "values": {
-          "x": "ab"
-        },
-        "outcome": "not matched"
-      }
+      {"values": {"x": "a\u0000b"}, "outcome": "matched"},
+      {"values": {"x": "ab"}, "outcome": "not matched"}
     ]
   },
   {
@@ -262,34 +102,12 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "ne": [
-          {
-            "field": ["x"]
-          },
-          {
-            "text": "a"
-          }
-        ]
-      }
+      "expression": {"ne": [{"field": ["x"]}, {"text": "a"}]}
     },
     "records": [
-      {
-        "values": {
-          "x": "a"
-        },
-        "outcome": "not matched"
-      },
-      {
-        "values": {
-          "x": "b"
-        },
-        "outcome": "matched"
-      },
-      {
-        "values": {},
-        "outcome": "not matched"
-      }
+      {"values": {"x": "a"}, "outcome": "not matched"},
+      {"values": {"x": "b"}, "outcome": "matched"},
+      {"values": {}, "outcome": "not matched"}
     ]
   },
   {
@@ -297,36 +115,12 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "not": {
-          "ne": [
-            {
-              "field": ["x"]
-            },
-            {
-              "text": "a"
-            }
-          ]
-        }
-      }
+      "expression": {"not": {"ne": [{"field": ["x"]}, {"text": "a"}]}}
     },
     "records": [
-      {
-        "values": {
-          "x": "a"
-        },
-        "outcome": "matched"
-      },
-      {
-        "values": {
-          "x": "b"
-        },
-        "outcome": "not matched"
-      },
-      {
-        "values": {},
-        "outcome": "not matched"
-      }
+      {"values": {"x": "a"}, "outcome": "matched"},
+      {"values": {"x": "b"}, "outcome": "not matched"},
+      {"values": {}, "outcome": "not matched"}
     ]
   },
   {
@@ -334,46 +128,13 @@
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
-      "expression": {
-        "eq": [
-          {
-            "field": ["a"]
-          },
-          {
-            "field": ["b"]
-          }
-        ]
-      }
+      "expression": {"eq": [{"field": ["a"]}, {"field": ["b"]}]}
     },
     "records": [
-      {
-        "values": {
-          "a": "x",
-          "b": "x"
-        },
-        "outcome": "matched"
-      },
-      {
-        "values": {
-          "a": "x",
-          "b": "y"
-        },
-        "outcome": "not matched"
-      },
-      {
-        "values": {
-          "a": "longer than a view holds",
-          "b": "longer than a view holds"
-        },
-        "outcome": "matched"
-      },
-      {
-        "values": {
-          "a": "longer than a view holds x",
-          "b": "longer than a view holds y"
-        },
-        "outcome": "not matched"
-      }
+      {"values": {"a": "x", "b": "x"}, "outcome": "matched"},
+      {"values": {"a": "x", "b": "y"}, "outcome": "not matched"},
+      {"values": {"a": "longer than a view holds", "b": "longer than a view holds"}, "outcome": "matched"},
+      {"values": {"a": "longer than a view holds x", "b": "longer than a view holds y"}, "outcome": "not matched"}
     ]
   }
 ]
