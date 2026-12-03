@@ -1,13 +1,13 @@
 [
   {
-    "note": "`\"é\" in x` searches by characters in every text layout: `é` is two bytes in UTF-8 and one unit in UTF-32, and a plain `e` is not `é`.",
+    "note": "`\"\u00e9\" in x` searches by characters in every text layout: `\u00e9` is two bytes in UTF-8 and one unit in UTF-32, and a plain `e` is not `\u00e9`.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "in": [
           {
-            "text": "é"
+            "text": "\u00e9"
           },
           {
             "field": ["x"]
@@ -18,7 +18,7 @@
     "records": [
       {
         "values": {
-          "x": "café"
+          "x": "caf\u00e9"
         },
         "outcome": "matched"
       },

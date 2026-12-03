@@ -184,7 +184,7 @@
     ]
   },
   {
-    "note": "`x == \"café\"` compares texts by their code points, in every text layout, including the fixed-width cells of numpy `S` and `U` arrays.",
+    "note": "`x == \"caf\u00e9\"` compares texts by their code points, in every text layout, including the fixed-width cells of numpy `S` and `U` arrays.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -194,7 +194,7 @@
             "field": ["x"]
           },
           {
-            "text": "café"
+            "text": "caf\u00e9"
           }
         ]
       }
@@ -202,7 +202,7 @@
     "records": [
       {
         "values": {
-          "x": "café"
+          "x": "caf\u00e9"
         },
         "outcome": "matched"
       },
@@ -220,7 +220,7 @@
       },
       {
         "values": {
-          "x": "😀"
+          "x": "\ud83d\ude00"
         },
         "outcome": "not matched"
       }
