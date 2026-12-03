@@ -55,8 +55,8 @@ pub fn float_as(x: f64, w: Width) -> f64 {
     }
 }
 
-/// Rounds `i`, an int literal of a rule, which is an `i64`, to the nearest
-/// float of width `w` in a single rounding, as the executor does. Converting to `f64` first and then to `f32` would
+/// Rounds the int literal `i` to the nearest float of width `w` in a single
+/// rounding, as the executor does. A literal of a rule is an `i64`. Converting to `f64` first and then to `f32` would
 /// round twice, which can give a different value.
 #[expect(
     clippy::cast_precision_loss,
@@ -77,8 +77,8 @@ pub enum Elements {
     Floats(Vec<f64>),
     // One byte per element, where a byte that is not zero is true.
     Bools(Vec<u8>),
-    // The texts, their bytes end to end, and the end of each text in those
-    // bytes after a 0 in front, which a column of the texts reads as offsets.
+    // The texts, their bytes end to end, and the offset where each text ends
+    // in those bytes, after a first offset of 0.
     Texts(Vec<String>, Vec<u8>, Vec<u32>),
 }
 
@@ -249,8 +249,8 @@ impl ListValues {
     }
 
     /// Builds the column of the elements in `range`. The element column has
-    /// one form per scalar type, because the entries of scalar fields pin the
-    /// other forms.
+    /// one form per scalar type. The fixtures of int, float, boolean and text
+    /// fields run the other forms of a column.
     pub fn elements(&self, range: std::ops::Range<usize>) -> Column<'_> {
         let marking = Marking::ByteMask(Strided::from_slice(&self.mask[range.clone()]));
         let column = match &self.elements {
@@ -422,8 +422,8 @@ pub enum Values {
     List(Box<ListValues>),
 }
 
-/// The parts that the column of a text or list field borrows and that the
-/// field builds only on demand: the pieces, which point at each text, and
+/// The borrowed parts that the column of a text or list field needs and that
+/// the field does not store itself: the pieces, which point at each text, and
 /// the list of long-text buffers of a text column, and the element columns of
 /// a list column.
 pub enum Lent<'a> {
