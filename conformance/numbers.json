@@ -479,6 +479,37 @@
     ]
   },
   {
+    "note": "A float literal compares exactly with the value of the field: 0.0999755859375 is below 0.1, although `f16` would round 0.1 to it.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "lt": [
+          {
+            "field": ["x"]
+          },
+          {
+            "float": 0.1
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 0.0999755859375
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 0.25
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
     "note": "`-0.0` equals `0.0`, as in IEEE 754.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
