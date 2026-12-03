@@ -1,0 +1,366 @@
+[
+  {
+    "note": "A false left operand decides an `and`, so the fault of `t > 1` on its right does not count where `y` is 0.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "and": [
+          {
+            "ne": [
+              {
+                "field": ["y"]
+              },
+              {
+                "int": 0
+              }
+            ]
+          },
+          {
+            "gt": [
+              {
+                "field": ["t"]
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "y": 0,
+          "t": "a"
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "y": 1,
+          "t": "a"
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {
+          "y": 2,
+          "t": "a"
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      }
+    ]
+  },
+  {
+    "note": "A fault on the left of an `and` counts on every record, because `and` reads its operands in written order.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "and": [
+          {
+            "gt": [
+              {
+                "field": ["t"]
+              },
+              {
+                "int": 1
+              }
+            ]
+          },
+          {
+            "ne": [
+              {
+                "field": ["y"]
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "y": 0,
+          "t": "a"
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {
+          "y": 1,
+          "t": "a"
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {
+          "y": 2,
+          "t": "a"
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      }
+    ]
+  },
+  {
+    "note": "A true left operand decides an `or`, so the fault on its right does not count where `y` is 0.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "or": [
+          {
+            "eq": [
+              {
+                "field": ["y"]
+              },
+              {
+                "int": 0
+              }
+            ]
+          },
+          {
+            "gt": [
+              {
+                "field": ["t"]
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "y": 0,
+          "t": "a"
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "y": 1,
+          "t": "a"
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      },
+      {
+        "values": {
+          "y": 2,
+          "t": "a"
+        },
+        "outcome": {
+          "fault": "unordered"
+        }
+      }
+    ]
+  },
+  {
+    "note": "Unknown and false give false, and unknown and true give unknown, as in SQL.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "and": [
+          {
+            "gt": [
+              {
+                "field": ["x"]
+              },
+              {
+                "int": 5
+              }
+            ]
+          },
+          {
+            "field": ["y"]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "y": false
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "y": true
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of that `and`: false turns true, and unknown stays unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "and": [
+            {
+              "gt": [
+                {
+                  "field": ["x"]
+                },
+                {
+                  "int": 5
+                }
+              ]
+            },
+            {
+              "field": ["y"]
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "y": false
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "y": true
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "Unknown or true gives true, and unknown or false gives unknown, as in SQL.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "or": [
+          {
+            "gt": [
+              {
+                "field": ["x"]
+              },
+              {
+                "int": 5
+              }
+            ]
+          },
+          {
+            "field": ["y"]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "y": true
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "y": false
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of that `or`: true turns false, and unknown stays unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "or": [
+            {
+              "gt": [
+                {
+                  "field": ["x"]
+                },
+                {
+                  "int": 5
+                }
+              ]
+            },
+            {
+              "field": ["y"]
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "y": true
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "y": false
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "An empty `and` is true, as Python's `all([])` is.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "and": []
+      }
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "An empty `or` is false, as Python's `any([])` is.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "or": []
+      }
+    },
+    "records": [
+      {
+        "values": {},
+        "outcome": "not matched"
+      }
+    ]
+  }
+]

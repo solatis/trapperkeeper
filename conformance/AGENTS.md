@@ -16,6 +16,7 @@ engine's runner is `engine/tests/conformance.rs`, which `cargo test` runs.
 | `texts.json`      | equality and ordering of texts                                                            | how texts compare, and why an ordering of texts faults    |
 | `membership.json` | `in` and `not in` with a written list                                                     | what a list with `None` matches                           |
 | `search.json`     | `in` and `not in` with a field on the right, over texts and lists                         | substring search, and the search of a list for an element |
+| `logic.json`      | `and`, `or` and `not`, and which fault counts                                             | which operand's fault decides an `and` or an `or`         |
 
 **Invariants**:
 

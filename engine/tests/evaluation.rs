@@ -1,7 +1,10 @@
 //! Tests of the executor. The first part runs rules over columns built by
-//! hand and checks the outcome of each record. The second part generates
-//! random rules and batches and checks that the executor agrees with a
-//! simple reference interpreter, which evaluates one record at a time.
+//! hand, for what a fixture of `conformance/` cannot express: a NaN, a float
+//! literal that rounds to the width of its column, two fields of different
+//! types side by side, a strided column, a refused batch and one program on
+//! two schemas. The second part generates random rules and batches and checks
+//! that the executor agrees with a simple reference interpreter, which
+//! evaluates one record at a time.
 
 // The half-precision column holds nightly's `f16` (ADR-0036).
 #![feature(f16)]
@@ -93,42 +96,6 @@ fn a_nan_is_no_value() {
             Some(column)
         ),
         [NotMatched, Matched]
-    );
-}
-
-#[test]
-fn a_false_left_operand_of_and_keeps_the_fault_on_its_right_from_happening() {
-    let ys = [0i32, 1, 2];
-    let pieces = [Piece::new("a"); 3];
-    let y = Column::ints(Ints::I32(Strided::from_slice(&ys)), Marking::Never).expect("unmarked");
-    let t =
-        Column::text(Text::Pieces(Strided::from_slice(&pieces)), Marking::Never).expect("unmarked");
-    let named = |name: &str| Box::new(Expr::Field(vec![Segment::Key(name.into())]));
-    // `y != 0 and t > 1`, where `t` holds text, so its ordering faults on
-    // every row.
-    let rule = Expr::And(vec![
-        Expr::Ne(named("y"), Box::new(Expr::Int(0))),
-        Expr::Gt(named("t"), Box::new(Expr::Int(1))),
-    ]);
-    let program = plan(&[observing(Uuid::from_u128(1), rule)]).expect("the rule plans");
-    // The planner numbers the fields in the order that the rule first reads
-    // them, so `y` is field 0 and `t` field 1.
-    let columns = [Some(y), Some(t)];
-    let run = program
-        .bind(&columns)
-        .expect("one column per field")
-        .run(3, &columns)
-        .expect("the batch fits the bind");
-    // The first row has `y == 0`, so the `and` is false there and the fault
-    // of `t > 1` is ignored.
-    let got: Vec<Outcome> = (0..3).map(|row| run.rules()[0].outcome(row)).collect();
-    assert_eq!(
-        got,
-        [
-            NotMatched,
-            NotEvaluated(Fault::Unordered),
-            NotEvaluated(Fault::Unordered)
-        ]
     );
 }
 
