@@ -6,7 +6,9 @@
       "action": "observe",
       "expression": {
         "is_none": {
-          "field": ["x"]
+          "field": [
+            "x"
+          ]
         }
       }
     },
@@ -30,13 +32,15 @@
     ]
   },
   {
-    "note": "`is not None` is the opposite test.",
+    "note": "`x is not None` is the opposite of `x is None`, and it is never unknown either.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "is_not_none": {
-          "field": ["x"]
+          "field": [
+            "x"
+          ]
         }
       }
     },
@@ -64,7 +68,9 @@
         "ne": [
           "none",
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           }
         ]
       }
@@ -83,14 +89,16 @@
     ]
   },
   {
-    "note": "A field that no record holds is a null on every record.",
+    "note": "`x == None` over three records that all leave `x` out: a field that no record holds is a null on every record.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "eq": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           "none"
         ]
@@ -112,14 +120,16 @@
     ]
   },
   {
-    "note": "A comparison with a field that no record holds is unknown on every record.",
+    "note": "`x < 5` over three records that all leave `x` out is unknown on every record.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "lt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 5
@@ -143,7 +153,7 @@
     ]
   },
   {
-    "note": "The negation of that comparison stays unknown.",
+    "note": "`not (x < 5)` over the same records stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -151,7 +161,9 @@
         "not": {
           "lt": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "int": 5
@@ -176,14 +188,16 @@
     ]
   },
   {
-    "note": "A field whose every value is a null gives unknown in every scalar column type.",
+    "note": "`x > 5` over a field whose every value is `null` is unknown, on a column of each scalar type: int, float, boolean and text.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
       "expression": {
         "gt": [
           {
-            "field": ["x"]
+            "field": [
+              "x"
+            ]
           },
           {
             "int": 5
@@ -207,7 +221,7 @@
     ]
   },
   {
-    "note": "The negation of that comparison stays unknown.",
+    "note": "`not (x > 5)` over the same records stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
@@ -215,7 +229,9 @@
         "not": {
           "gt": [
             {
-              "field": ["x"]
+              "field": [
+                "x"
+              ]
             },
             {
               "int": 5
@@ -240,7 +256,7 @@
     ]
   },
   {
-    "note": "A null test of the literal `None` matches.",
+    "note": "`None is None` reads no field and matches.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
