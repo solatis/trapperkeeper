@@ -1,8 +1,9 @@
 //! Tests of the executor. The first part runs rules over columns built by
 //! hand, for what a fixture of `conformance/` cannot express: a NaN, a float
 //! literal that rounds to the width of its column, a chosen pair of column
-//! types side by side, such as `i8` and `u8`, a strided column, a refused
-//! batch and one program on two schemas. The second part generates random rules and batches and checks
+//! types side by side, such as `i8` and `u8`, a strided column, a batch that
+//! `run` refuses because its column type differs from the bind, and one
+//! program on two schemas. The second part generates random rules and batches and checks
 //! that the executor agrees with a simple reference interpreter, which
 //! evaluates one record at a time.
 
@@ -254,7 +255,8 @@ fn field_number(path: &[Segment]) -> usize {
 }
 
 /// Returns, for each field of `program` in its order, the index of the
-/// generated field that it reads.
+/// generated field that it reads. `table` puts the generated field `f{i}` at
+/// index `i` of the batch.
 fn order_of(program: &Program) -> Vec<usize> {
     program
         .fields()
@@ -635,7 +637,10 @@ fn the_same_rule_searches_a_text_on_one_schema_and_a_list_on_another() {
     // The records are `["cat", "a"]` and `["cat"]`.
     let elements = texts_elements(["cat".into(), "a".into(), "cat".into()]);
     let layout = ListLayout::Offsets(OffsetType::U64);
+    // Every element has a value, and the two records hold two and one
+    // elements.
     let values = ListValues::new(&elements, &[true; 3], &[2, 1], layout);
+    // `lend` gives the element column that the list layout borrows.
     let columns = values.lend();
     let y = Column::list(values.list(&columns), Marking::Never).expect("unmarked");
     assert_eq!(run(y), [Matched, NotMatched]);
@@ -709,6 +714,8 @@ fn list_values(rows: usize) -> impl Strategy<Value = Values> {
         Just(ListLayout::Fixed),
         Just(ListLayout::PerRecord),
     ];
+    // The sizes of the records, and the one size of every record where the
+    // layout is fixed.
     let shape = (vec(0usize..5, rows), 0usize..5, layout);
     (shape, 0..4usize).prop_flat_map(move |((sizes, size, layout), kind)| {
         // A fixed layout gives every record the same number of elements.
