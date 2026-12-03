@@ -44,10 +44,12 @@ the rest of the module, and does not know the terms the code defines (owner,
 
 A fact sits where its scope is. A fact about a whole step, about the order of
 the steps or about the approach goes in the walkthrough. A fact about one line
-goes in a note at that line. Each fact is stated once. A comment may name one
-example input where the effect is hard to see, and a byte offset appears only
-where the code computes a range. Numbers belong to walkthroughs, and a list
-inside a note uses bullets (owner, 2026-11-14).
+goes in a note at that line. Each fact is stated once. Numbers belong to
+walkthroughs, and a list inside a note uses bullets (owner, 2026-11-14). A
+comment gives one concrete case where it states a rule about values or where
+the effect of a line is hard to see without one, and none where the line
+already shows one. A byte offset appears only where the code computes a range
+(owner, 2026-11-14 and 2026-12-03).
 
 A plan sketches a function that needs a walkthrough with the walkthrough in
 full and its back-references. The code carries at least the claims of its

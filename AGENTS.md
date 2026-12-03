@@ -104,9 +104,12 @@ function can carry four kinds of comment: the doc comment above it, the
 walkthrough at the top of its body, one back-reference per step of the
 walkthrough, and notes at single lines.
 
-1. The doc comment above a function is the contract for callers, in one to
-   three sentences: what it does, what it returns and how it fails. It holds
-   no implementation detail.
+1. The doc comment above a function opens with a verb, after the function's
+   name where the language's convention puts the name first. It tells a
+   caller in one to three sentences what the function does and what it is
+   for, then what it returns and how it fails. It says how the function
+   works only where a caller needs that to use it, as with a macro or a
+   generic helper.
 2. Each function gets one of three levels. A function that forwards, passes
    settings through or maps fields one to one is bare, whatever else is true
    of it. A constant in it still says where it came from. Test the other
@@ -165,10 +168,12 @@ walkthrough, and notes at single lines.
    line achieves in the terms of the problem, or why the line is there. A
    note that repeats its line in other words is deleted, and so is a note
    that explains what a language feature does in general.
-8. A comment names one example input only where the effect is hard to see
-   without one, as at a grammar rule, an alternative of a choice or a match
-   arm whose case is not obvious. Most notes carry no example. A byte offset
-   appears only where the code computes a range.
+8. A comment gives one concrete case where it states a rule about values,
+   such as which inputs match or how two types combine, and where the effect
+   of a line is hard to see without one, as at a grammar rule or a match arm
+   whose pattern is not obvious. A comment gives no case where its line
+   already shows one. A byte offset appears only where the code computes a
+   range.
 9. Numbers appear only in a walkthrough and its back-references. A list
    inside a note uses bullets.
 10. Each kind of comment has a normal size. A walkthrough item is one
