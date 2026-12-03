@@ -4,7 +4,18 @@
 record (ADR-0006). Each file covers one subject. Every SDK must give the
 outcome that an entry expects for each of its records. Each SDK reads these
 files in a test runner of its own, in the test framework of its language. The
-engine's runner is `engine/tests/conformance.rs`, which `cargo test` runs.
+engine is the Rust core that every SDK embeds (ADR-0038), and its runner is
+`engine/tests/conformance.rs`, which `cargo test` runs. A host engine such as
+Spark runs the rules in its own executor instead of the engine (ADR-0040).
+
+The fixtures use the words of ADR-0005. A null is a value that is not there.
+A comparison with a null is unknown, and a rule whose result is unknown does
+not match. A fault means that the rule cannot be evaluated on a record, such
+as `x < 1` where `x` holds a text, and the record reports the fault instead of
+an outcome. The engine reads a batch of records as columns, one column per
+field. A column form is one way to lay out a field in memory: its type, such
+as `u8` or `f16`, its layout, such as Arrow string views, and its marking, the
+bitmap or byte mask that says which records have no value.
 
 **Map**:
 
@@ -25,10 +36,19 @@ engine's runner is `engine/tests/conformance.rs`, which `cargo test` runs.
   with the expression as a tree (ADR-0033). `records` lists the records.
 - A record has two properties. `values` is a JSON object with the record's
   fields. `outcome` is `"matched"`, `"not matched"` or `{"fault": "<kind>"}`,
-  where the kind is `incompatible`, `unordered` or `not_boolean`. A runner
-  refuses any other property.
+  where the kind is `incompatible`, `unordered` or `not_boolean`, the three
+  faults of ADR-0005. A runner fails on any other property.
 - A key that a record leaves out is a missing value, and a missing value is a
-  null, as `null` is (ADR-0005). A field that no record holds has no column.
+  null, as `null` is (ADR-0005). A field that no record holds has no column,
+  and a rule that reads it reads a null on every record. A field is a path of
+  keys, so `{"field": ["a", "b"]}` reads `b` inside the object `a`.
+- The expression is the tree of ADR-0033: each node is an object whose one key
+  names its kind, such as `{"int": 5}`, except the literal `None`, which is
+  the bare string `"none"`.
+- An entry declares no column types. A runner builds every column form that
+  holds the values of a field, such as each int type from `u8` up for the
+  values 0 and 255, and runs the records in each form, as one batch and one by
+  one.
 - `5` is an int and `5.0` is a float. An int and a float are two types.
 - A runner reads a number exactly: an int stays an int, and a float stays a
   float, such as with `UseNumber` in Go's `encoding/json`. A zero int is
@@ -38,11 +58,14 @@ engine's runner is `engine/tests/conformance.rs`, which `cargo test` runs.
 - A field holds one type in all records of an entry, such as ints or texts.
   Its nulls do not count as a type. A runner refuses an entry whose field
   mixes types, because no column holds two types yet (ADR-0006).
-- A rule that gives unknown counts as not matched. Every entry whose rule
-  gives unknown on a record has a sibling entry with the negated rule, which
-  shows that the record gave unknown and not false (ADR-0006).
-- Each rule uses the id `00000000-0000-7000-8000-000000000000`, a sample rate
-  of 1 and no scope.
+- A rule that gives unknown counts as not matched, so the outcome alone does
+  not tell unknown from false. Every entry whose rule gives unknown on a
+  record is followed by a sibling entry with the negated rule. The negation
+  of false matches, and the negation of unknown does not (ADR-0006).
+- Each rule uses the id `00000000-0000-7000-8000-000000000000`, the action
+  `observe`, a sample rate of 1 and no scope. A rule format needs an id and an
+  action, and neither changes the outcome. A sample rate and a scope decide
+  whether a sensor applies a rule at all, so a runner refuses them.
 - An entry that pins a difference from SQL says so in its `note` (ADR-0005).
 
 **Why**:
