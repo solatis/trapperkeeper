@@ -1148,6 +1148,46 @@ fn an_entry_that_cannot_be_checked_is_refused() {
 }
 
 #[test]
+fn a_file_that_specifies_nothing_fails() {
+    // Each row is a name and the text of a file. Each file gives one line,
+    // which fails the suite.
+    let sampled = json!([{
+        "note": "",
+        "rule": {"rule_id": RULE_ID, "action": "observe", "sample_rate": 0.5, "expression": {"bool": true}},
+        "records": [{"values": {}, "outcome": "matched"}]
+    }]);
+    let without_records = json!([{
+        "note": "",
+        "rule": {"rule_id": RULE_ID, "action": "observe", "expression": {"bool": true}},
+        "records": []
+    }]);
+    let rows = [
+        ("no entry", "[]".to_owned()),
+        ("a sampled rule", sampled.to_string()),
+        ("an entry without records", without_records.to_string()),
+    ];
+    for (name, text) in rows {
+        assert_eq!(check_text(name, &text).len(), 1, "{name}");
+    }
+}
+
+#[test]
+fn a_path_through_a_null_or_past_a_missing_key() {
+    let ab = [Segment::Key("a".into()), Segment::Key("b".into())];
+    let record = |v: JsonValue| v.as_object().expect("a record is an object").clone();
+    // A `null` on the way is the value of the field, so the field gets a
+    // column of nulls.
+    let through_null = record(json!({"a": null}));
+    assert_eq!(
+        value_at(&through_null, &ab).ok(),
+        Some(Some(&JsonValue::Null))
+    );
+    // A key missing on the way means that the record does not hold the field.
+    let past_missing = record(json!({"a": {}}));
+    assert_eq!(value_at(&past_missing, &ab).ok(), Some(None));
+}
+
+#[test]
 fn an_empty_list_of_fixture_files_fails() {
     assert_eq!(check_suite(&[]).len(), 1);
 }
