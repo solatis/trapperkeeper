@@ -2,8 +2,7 @@
 //! entry runs in every column form that can hold its values, as one batch and
 //! as single records, and every record must get the outcome that the entry
 //! expects (ADR-0006). A column form is a column type, layout and marking, as
-//! `conformance/AGENTS.md` explains. `batches` pairs the forms of two fields
-//! by their index, so not every pair of forms meets.
+//! `conformance/AGENTS.md` explains.
 
 // The runner builds half-precision columns (ADR-0036).
 #![feature(f16)]
@@ -129,9 +128,6 @@ impl ValueType {
 enum Refusal {
     NoRecords,
     Invalid(trapperkeeper_engine::Error),
-    // A sample rate and a scope decide whether a sensor applies a rule to a
-    // record at all, so the outcome of a record would depend on more than
-    // the rule (ADR-0033).
     Sampled(f64),
     Scoped(BTreeMap<String, String>),
     Unplanned(Unsupported),
@@ -292,14 +288,14 @@ fn field_values(records: &[Record], path: &[Segment]) -> Result<Option<Vec<Value
         .map(|r| value_at(&r.values, path))
         .collect::<Result<Vec<_>, _>>()?;
     // A field that every record leaves out has no column, and a field that
-    // some record holds as `null` gets a column of nulls. Once some record
-    // holds the field, a record that leaves it out reads as a null, because
-    // a missing value is a null (ADR-0005).
+    // some record holds as `null` gets a column of nulls.
     if found.iter().all(Option::is_none) {
         return Ok(None);
     }
     found
         .into_iter()
+        // A record that leaves the field out reads as a null, because a
+        // missing value is a null (ADR-0005).
         .map(|v| v.map_or(Ok(Value::Null), |v| parse_value(v, path)))
         .collect::<Result<_, _>>()
         .map(Some)
@@ -326,10 +322,10 @@ fn one_type<'v>(
 /// is among them only when every record has one.
 fn markings(present: &[bool]) -> Vec<Mark> {
     let never = present.iter().all(|&p| p).then_some(Mark::Never);
-    // One bitmap starts at a byte and one in the middle of it, as a slice of
-    // an Arrow array does.
     never
         .into_iter()
+        // One bitmap starts at a byte and one in the middle of it, as a slice
+        // of an Arrow array does.
         .chain([Mark::Bitmap(0), Mark::Bitmap(3), Mark::ByteMask])
         .collect()
 }
@@ -449,21 +445,23 @@ fn float_columns(floats: &[Option<f64>], literals: &[Expr]) -> Vec<Values> {
     let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
     let fits = |w| {
         floats.iter().flatten().all(|&x| same(float_as(x, w), x))
-            // A literal rounds to the width of the column it meets, so
-            // `x < 0.1` over 0.0999755859375 matches on `f64` and not on
-            // `f16`. `float_as` and `int_as` round as the executor does. The
-            // runner checks every literal of the rule, also one that meets
-            // another field, which can leave out a width that would hold.
+            // The runner checks every literal of the rule, also one that
+            // meets another field, which can leave out a width that would
+            // hold.
             && literals.iter().all(|l| match l {
+                // `int_as` rounds an int literal as the executor does.
                 Expr::Int(i) => same(int_as(*i, w), int_as(*i, Width::F64)),
+                // A literal rounds to the width of the column it meets, so
+                // `x < 0.1` over 0.0999755859375 matches on `f64` and not on
+                // `f16`.
                 Expr::Float(x) => same(float_as(*x, w), *x),
                 _ => unreachable!("`number_literals` gives numbers only"),
             })
     };
     let f64s: Vec<f64> = floats.iter().map(|x| x.unwrap_or(0.0)).collect();
+    let mut columns = Vec::new();
     // `2.5` builds all three widths, and `0.1` builds `f64` only, because 0.1
     // rounds in `f16` and `f32`.
-    let mut columns = Vec::new();
     if fits(Width::F16) {
         columns.push(Values::F16(f64s.iter().map(|&x| x as f16).collect()));
     }
@@ -642,9 +640,7 @@ fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<F
     //    field when two types occur.
     // 2. It builds the columns of that type, or of every scalar type when
     //    every value is a null. A null record takes a filler value, which the
-    //    marking hides. A field of nulls gets no list column, so that bind,
-    //    which refuses `==` of two list fields and a search for a list,
-    //    never refuses an entry because of a field that holds only nulls.
+    //    marking hides.
     // 3. It pairs each column with each marking, so that every column form
     //    of the field runs.
 
@@ -705,6 +701,9 @@ fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<F
                 .collect();
             list_columns(&lists, field)?
         }
+        // A field of nulls gets no list column, so that bind, which refuses
+        // `==` of two list fields and a search for a list, never refuses an
+        // entry because of a field that holds only nulls.
         None => [
             int_columns(&ints()),
             float_columns(&floats(), literals),
@@ -914,14 +913,14 @@ fn mismatches_of(
 fn merge_mismatches(raw: Vec<Mismatch>) -> Vec<Mismatch> {
     let mut merged: Vec<Mismatch> = Vec::new();
     for m in raw {
-        // A record alone and the same record in the batch are two mismatches,
-        // because ADR-0037 asks both to agree with the fixture. `raw` arrives
-        // in the order of the batches, so the mismatch kept names the first
-        // form that showed it.
         match merged
             .iter_mut()
+            // A record alone and the same record in the batch are two
+            // mismatches, because ADR-0037 asks both to agree with the fixture.
             .find(|k| k.record == m.record && k.run == m.run)
         {
+            // `raw` arrives in the order of the batches, so the mismatch kept
+            // names the first form that showed it.
             Some(k) => k.form_count += 1,
             None => merged.push(m),
         }
@@ -946,8 +945,8 @@ fn check_entry(e: &Entry) -> Result<Vec<Mismatch>, Refusal> {
     //    program's order. The rule's number literals decide which float
     //    widths it builds.
     // 4. It binds each batch that `batches` builds, in which each field takes
-    //    one of its forms, runs it whole and each record alone, and keeps each record whose outcome
-    //    differs, once per batch.
+    //    one of its forms, runs it whole and each record alone, and keeps
+    //    each record whose outcome differs, once per batch.
     // 5. It merges the mismatches of a record per run, so a record is
     //    reported at most once in the batch and once alone, with the count
     //    of the batches that showed it.
@@ -1312,10 +1311,10 @@ fn a_field_that_the_runner_cannot_build_is_refused() {
             })
             .collect();
         // The rows of a path with an index or through a number refuse in
-        // `field_values` and the rest in `forms`, so
-        // every row that reaches `forms` holds the field. No row holds a
-        // float, so the literals change nothing.
+        // `field_values` and the rest in `forms`, so every row that reaches
+        // `forms` holds the field.
         let refusal = field_values(&records, path)
+            // No row holds a float, so the literals change nothing.
             .and_then(|values| forms(&values.expect("a record holds the field"), path, &[]))
             .err()
             .unwrap_or_else(|| panic!("{name}: no refusal"));
@@ -1384,12 +1383,13 @@ fn a_file_that_cannot_be_checked_fails() {
 fn a_null_on_the_path_is_a_value_and_a_missing_key_is_none() {
     let ab = [Segment::Key("a".into()), Segment::Key("b".into())];
     // Each row is a name, the record, and the value that `value_at` gives.
-    // A `null` on the way is the value of the field, so the field gets a
-    // column of nulls. A key missing on the way means that the record does
-    // not hold the field.
     let null = JsonValue::Null;
     let rows = [
+        // A `null` on the way is the value of the field, so the field gets a
+        // column of nulls.
         ("a null on the way", json!({"a": null}), Some(&null)),
+        // A key missing on the way means that the record does not hold the
+        // field.
         ("a missing key on the way", json!({"a": {}}), None),
     ];
     for (name, record, expected) in rows {
@@ -1465,9 +1465,8 @@ fn a_wrong_expected_outcome_is_reported() {
         .map(|m| (m.record, m.run, m.form_count))
         .collect();
     // Both values fit every int type, and no record lacks a value, so the
-    // field has 8 int types and 4 markings: none, a bitmap from bit 0, one
-    // from bit 3, and a byte mask. 32 forms show the mismatch, and the batch
-    // comes before alone.
+    // field has 8 int types and 4 markings, and 32 forms show the mismatch.
+    // The batch comes before alone.
     assert_eq!(runs, [(0, Run::Batch, 32), (0, Run::Alone, 32)]);
 }
 
