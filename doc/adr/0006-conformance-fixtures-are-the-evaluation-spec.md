@@ -33,7 +33,10 @@ The runner builds each entry in every column form that can hold its records:
 every number type that holds its values exactly, every marking that can
 express its nulls, every text layout and every list layout. It runs each form
 as single records and as one batch, and both give the expected outcomes
-(`adr/0037`) (owner, 2026-12-03).
+(`adr/0037`) (owner, 2026-12-03). A column form is a column type, layout and marking,
+as `conformance/AGENTS.md` explains. Batch `i` gives each field of an entry
+its form `i`, modulo the number of its forms, so each form of each field runs
+and not every pair of forms of two fields meets (owner, 2026-12-03).
 
 The runner checks that each rule validates, refuses a property it does not
 know, fails on an empty directory, and reports every mismatch when that stays
