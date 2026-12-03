@@ -64,12 +64,6 @@ fn outcomes(e: Expr, column: Option<Column<'_>>) -> Vec<Outcome> {
     (0..rows).map(|row| rule.outcome(row)).collect()
 }
 
-/// A column of `values` whose rows have a value where `bitmap` sets their bit.
-fn ints<'a>(values: &'a [i32], bitmap: &'a [u8]) -> Column<'a> {
-    let marking = Marking::Bitmap(Bits::new(bitmap, 0, values.len()).expect("one bit per row"));
-    Column::ints(Ints::I32(Strided::from_slice(values)), marking).expect("one bit per value")
-}
-
 use Outcome::{Matched, NotEvaluated, NotMatched};
 
 #[test]
@@ -197,71 +191,6 @@ fn a_utf8_text_equals_its_utf32_cells() {
         outcomes_of_pair(a_with_b(Expr::Ne), utf32, utf8),
         [NotMatched, NotMatched, Matched]
     );
-}
-
-/// Builds the expression `x in items`.
-fn x_in(items: Vec<Expr>) -> Expr {
-    Expr::In(Box::new(x()), Box::new(Expr::List(items)))
-}
-
-#[test]
-fn a_membership_list_matches_in_any_order() {
-    let values = [1i64, 2];
-    let column =
-        Column::ints(Ints::I64(Strided::from_slice(&values)), Marking::Never).expect("unmarked");
-    let (a, one) = (Expr::Text("a".into()), Expr::Int(1));
-    // A text never equals an int, so the text adds nothing in either place
-    // and neither order faults.
-    assert_eq!(
-        outcomes(x_in(vec![a.clone(), one.clone()]), Some(column)),
-        [Matched, NotMatched]
-    );
-    assert_eq!(
-        outcomes(x_in(vec![one, a]), Some(column)),
-        [Matched, NotMatched]
-    );
-}
-
-#[test]
-fn a_none_in_the_list_matches_a_null() {
-    let bitmap = packed(&[true, false, true], 0);
-    let column = ints(&[1, 2, 3], &bitmap);
-    // The second row has no value, which the `None` of the list matches.
-    assert_eq!(
-        outcomes(x_in(vec![Expr::Int(1), Expr::None]), Some(column)),
-        [Matched, Matched, NotMatched]
-    );
-    // Without the `None`, the row without a value is unknown, and so is its
-    // `not in`.
-    assert_eq!(
-        outcomes(
-            Expr::NotIn(Box::new(x()), Box::new(Expr::List(vec![Expr::Int(1)]))),
-            Some(column)
-        ),
-        [NotMatched, NotMatched, Matched]
-    );
-}
-
-/// A membership set of more than eight values, the engine's `SPLAT_LIMIT`,
-/// looks each row up by binary search.
-#[test]
-fn a_long_list_finds_its_values_by_binary_search() {
-    let values: Vec<i32> = (0..100).collect();
-    let column =
-        Column::ints(Ints::I32(Strided::from_slice(&values)), Marking::Never).expect("unmarked");
-    // The list holds the twelve even numbers from 10 to 32, in descending
-    // order, which the membership step sorts at bind.
-    let list = (5..17).rev().map(|i| Expr::Int(2 * i)).collect();
-    let expected: Vec<Outcome> = (0..100)
-        .map(|v| {
-            if (10..=32).contains(&v) && v % 2 == 0 {
-                Matched
-            } else {
-                NotMatched
-            }
-        })
-        .collect();
-    assert_eq!(outcomes(x_in(list), Some(column)), expected);
 }
 
 /// Builds the expression `needle in x`.

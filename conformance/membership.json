@@ -1,0 +1,491 @@
+[
+  {
+    "note": "The order of the list does not matter, and an item of another type adds nothing: a text never equals an int.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "in": [
+          {
+            "field": ["x"]
+          },
+          {
+            "list": [
+              {
+                "text": "a"
+              },
+              {
+                "int": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 2
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "The same list in the other order.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "in": [
+          {
+            "field": ["x"]
+          },
+          {
+            "list": [
+              {
+                "int": 1
+              },
+              {
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 2
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "A `None` in the list matches a null, unlike `IN (1, NULL)` in SQL.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "in": [
+          {
+            "field": ["x"]
+          },
+          {
+            "list": [
+              {
+                "int": 1
+              },
+              "none"
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 3
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "Membership with a missing value and no `None` in the list is unknown, and so is `not in`.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not_in": [
+          {
+            "field": ["x"]
+          },
+          {
+            "list": [
+              {
+                "int": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 3
+        },
+        "outcome": "matched"
+      }
+    ]
+  },
+  {
+    "note": "The negation of `x not in [1]`: the missing value stays unknown.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "not": {
+          "not_in": [
+            {
+              "field": ["x"]
+            },
+            {
+              "list": [
+                {
+                  "int": 1
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {},
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 3
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "A list of more than eight items matches as a short one does: the even ints from 10 to 32, written in descending order.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "in": [
+          {
+            "field": ["x"]
+          },
+          {
+            "list": [
+              {
+                "int": 32
+              },
+              {
+                "int": 30
+              },
+              {
+                "int": 28
+              },
+              {
+                "int": 26
+              },
+              {
+                "int": 24
+              },
+              {
+                "int": 22
+              },
+              {
+                "int": 20
+              },
+              {
+                "int": 18
+              },
+              {
+                "int": 16
+              },
+              {
+                "int": 14
+              },
+              {
+                "int": 12
+              },
+              {
+                "int": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 8
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 9
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 10
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 11
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 12
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 13
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 14
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 15
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 16
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 17
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 18
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 19
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 20
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 21
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 22
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 23
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 24
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 25
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 26
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 27
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 28
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 29
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 30
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 31
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 32
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 33
+        },
+        "outcome": "not matched"
+      },
+      {
+        "values": {
+          "x": 34
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "Membership of a text.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "in": [
+          {
+            "field": ["x"]
+          },
+          {
+            "list": [
+              {
+                "text": "a"
+              },
+              {
+                "text": "b"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a"
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": "c"
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
+    "note": "A field can be an item of the list.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "in": [
+          {
+            "field": ["x"]
+          },
+          {
+            "list": [
+              {
+                "field": ["y"]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": 1,
+          "y": 1
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": 1,
+          "y": 2
+        },
+        "outcome": "not matched"
+      }
+    ]
+  }
+]
