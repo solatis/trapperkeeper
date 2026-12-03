@@ -1,8 +1,9 @@
 //! Runs the fixtures of `conformance/` against the engine. Each field of an
 //! entry runs in every column form that can hold its values, as one batch and
 //! as single records, and every record must get the outcome that the entry
-//! expects (ADR-0006). The forms of two fields are paired by their index, so
-//! not every pair of forms meets.
+//! expects (ADR-0006). A column form is a column type, layout and marking, as
+//! `conformance/AGENTS.md` explains. `batches` pairs the forms of two fields
+//! by their index, so not every pair of forms meets.
 
 // The runner builds half-precision columns (ADR-0036).
 #![feature(f16)]
@@ -53,8 +54,8 @@ impl From<Fault> for FaultName {
     }
 }
 
-/// The outcome of a record in its fixture form, as a fixture writes it in
-/// JSON and as the runner reports what the engine gave: `"matched"`,
+/// The outcome of a record as a fixture writes it in JSON, which is also how
+/// the runner reports the outcome that the engine gave: `"matched"`,
 /// `"not matched"` or `{"fault": "unordered"}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 enum FixtureOutcome {
@@ -84,7 +85,8 @@ struct Record {
     outcome: FixtureOutcome,
 }
 
-/// One entry of a fixture file: what it pins, the rule, and its records.
+/// One entry of a fixture file: a note on what it checks, the rule, and its
+/// records.
 #[derive(Debug, Deserialize)]
 // A misspelled property fails the file and is not read as absent (ADR-0006).
 #[serde(deny_unknown_fields)]
@@ -94,7 +96,9 @@ struct Entry {
     records: Vec<Record>,
 }
 
-/// The type of the values of a field, of which a column holds one.
+/// The type of the values of a field. A column holds values of one type.
+// The order lets a set of types print the same way in every message of
+// `Refusal::Mixed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ValueType {
     Int,
@@ -118,13 +122,16 @@ impl ValueType {
     }
 }
 
-/// Why the runner refused an entry or a field, with the value that caused
-/// it. A refused entry fails the suite, because a fixture that does not run
-/// specifies nothing.
+/// Why the runner refused an entry or a field, with the value that caused it
+/// where there is one. A refused entry fails the suite, because a fixture
+/// that does not run specifies nothing.
 #[derive(Debug)]
 enum Refusal {
     NoRecords,
     Invalid(trapperkeeper_engine::Error),
+    // A sample rate and a scope decide whether a sensor applies a rule to a
+    // record at all, so the outcome of a record would depend on more than
+    // the rule (ADR-0033).
     Sampled(f64),
     Scoped(BTreeMap<String, String>),
     Unplanned(Unsupported),
@@ -174,7 +181,10 @@ impl fmt::Display for Refusal {
                 write!(f, "the field {field:?} holds the object {value}")
             }
             Self::NestedList { field, value } => {
-                write!(f, "the field {field:?} holds the list of lists {value}")
+                write!(
+                    f,
+                    "the field {field:?} holds a list of lists or objects: {value}"
+                )
             }
             Self::Mixed { field, types } => {
                 write!(f, "the field {field:?} holds values of the types {types:?}")
@@ -196,14 +206,15 @@ impl fmt::Display for Refusal {
 }
 
 /// Returns the value at `path` in `record`, or `None` when the record leaves
-/// out a key of the path. A `null` on the way gives `null`. Returns a refusal
-/// for a path with an index, and for a path that meets a value other than an
-/// object before its last key.
+/// out a key of the path. When the path meets `null` before its last key, the
+/// value is `null`. Returns a refusal for a path with an index, and for a path
+/// that meets a number, a text, a boolean or a list before its last key.
 fn value_at<'a>(
     record: &'a Map<String, JsonValue>,
     path: &[Segment],
 ) -> Result<Option<&'a JsonValue>, Refusal> {
-    // No adapter defines yet how an index reads a source, so the runner
+    // No adapter, the code that reads the fields of a source such as a
+    // DataFrame, defines yet how an index reads a source, so the runner
     // refuses the path.
     if path.iter().any(|s| matches!(s, Segment::Index(_))) {
         return Err(Refusal::IndexPath(path.to_vec()));
@@ -222,8 +233,8 @@ fn value_at<'a>(
         object = match value {
             JsonValue::Object(o) => o,
             JsonValue::Null => return Ok(Some(value)),
-            // `a.b` over `{"a": 5}` has no defined value until an adapter
-            // reads nested fields.
+            // `a.b` over `{"a": 5}` reads a field of a number, and no adapter
+            // defines yet what that gives.
             _ => {
                 return Err(Refusal::ScalarOnPath {
                     field: path.to_vec(),
@@ -242,15 +253,16 @@ fn parse_value(json: &JsonValue, field: &[Segment]) -> Result<Value, Refusal> {
         JsonValue::Null => Value::Null,
         JsonValue::Bool(b) => Value::Bool(*b),
         // serde_json keeps `5` an int and `5.0` a float, and an int above
-        // `i64::MAX` arrives as a `u64`.
+        // `i64::MAX` arrives as a `u64`. A JSON float is an `f64`, and only
+        // `Field::value` reports another width.
         JsonValue::Number(n) => match (n.as_i64(), n.as_u64()) {
             (Some(i), _) => Value::Int(i.into()),
             (None, Some(u)) => Value::Int(u.into()),
             (None, None) => Value::Float(n.as_f64().expect("a JSON number"), Width::F64),
         },
         JsonValue::String(t) => Value::Text(t.clone()),
-        // An element that is a list or an object has no element column, so
-        // the list is refused.
+        // The column of a list's elements holds scalars only, so a list whose
+        // element is a list or an object is refused.
         JsonValue::Array(items) => Value::List(
             items
                 .iter()
@@ -280,7 +292,9 @@ fn field_values(records: &[Record], path: &[Segment]) -> Result<Option<Vec<Value
         .map(|r| value_at(&r.values, path))
         .collect::<Result<Vec<_>, _>>()?;
     // A field that every record leaves out has no column, and a field that
-    // some record holds as `null` gets a column of nulls.
+    // some record holds as `null` gets a column of nulls. Once some record
+    // holds the field, a record that leaves it out reads as a null, because
+    // a missing value is a null (ADR-0005).
     if found.iter().all(Option::is_none) {
         return Ok(None);
     }
@@ -348,16 +362,19 @@ fn int_columns(ints: &[Option<i128>]) -> Vec<Values> {
     .collect()
 }
 
-/// Returns the number literals of the expression `e`, the `Int` and `Float`
-/// nodes, in the order of the tree.
+/// Returns the number literals of the expression `e`, its `Int` and `Float`
+/// nodes.
 fn number_literals(e: &Expr) -> Vec<Expr> {
     // The match names every kind of node without a wildcard, so a new kind
     // stops the runner from compiling until the runner reads its literals.
     match e {
         Expr::Int(_) | Expr::Float(_) => vec![e.clone()],
+        // `Element` names the element of a quantifier by a path and holds no
+        // expression.
         Expr::None | Expr::Bool(_) | Expr::Text(_) | Expr::Field(_) | Expr::Element { .. } => {
             Vec::new()
         }
+        // The pattern of a regular expression is a text and holds no number.
         Expr::ReSearch { text, .. }
         | Expr::ReMatch { text, .. }
         | Expr::ReFullmatch { text, .. } => number_literals(text),
@@ -378,6 +395,7 @@ fn number_literals(e: &Expr) -> Vec<Expr> {
         | Expr::IsUpper(x)
         | Expr::IsLower(x)
         | Expr::IsAscii(x)
+        // `IsInstance` also holds type names, which are no numbers.
         | Expr::IsInstance { value: x, .. } => number_literals(x),
         Expr::And(items) | Expr::Or(items) | Expr::List(items) => {
             items.iter().flat_map(number_literals).collect()
@@ -397,6 +415,7 @@ fn number_literals(e: &Expr) -> Vec<Expr> {
         | Expr::Mod(l, r)
         | Expr::StartsWith(l, r)
         | Expr::EndsWith(l, r)
+        // A quantifier also holds the name of its element, which is a text.
         | Expr::Any {
             list: l, test: r, ..
         }
@@ -418,21 +437,21 @@ fn number_literals(e: &Expr) -> Vec<Expr> {
 
 /// Returns the float columns of `floats`: `f64`, and `f16` and `f32` where
 /// every value converts to that width and back to itself, and every literal
-/// in `literals` rounds to that width as it rounds to `f64`.
+/// in `literals` rounds to that width as it rounds to `f64`. `literals` holds
+/// `Int` and `Float` nodes only, as `number_literals` gives them.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a width is built only where its values convert back exactly"
 )]
 fn float_columns(floats: &[Option<f64>], literals: &[Expr]) -> Vec<Values> {
-    // A literal rounds to the width of the column it meets, so `x < 0.1`
-    // over 0.0999755859375 matches on `f64` and not on `f16`. `float_as` and
-    // `int_as` round as the executor does, and a width is kept only where a
-    // literal rounds to it as it rounds to `f64`.
-    // Two floats are the same when their bits are, so `-0.0` stays apart from
-    // `0.0`.
+    // A round trip is exact when it gives back the same bits, the sign of a
+    // zero included.
     let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
     let fits = |w| {
         floats.iter().flatten().all(|&x| same(float_as(x, w), x))
+            // A literal rounds to the width of the column it meets, so
+            // `x < 0.1` over 0.0999755859375 matches on `f64` and not on
+            // `f16`. `float_as` and `int_as` round as the executor does.
             && literals.iter().all(|l| match l {
                 Expr::Int(i) => same(int_as(*i, w), int_as(*i, Width::F64)),
                 Expr::Float(x) => same(float_as(*x, w), *x),
@@ -458,12 +477,16 @@ fn bool_columns(bools: &[Option<bool>]) -> Vec<Values> {
     let filled: Vec<bool> = bools.iter().map(|b| b.unwrap_or(false)).collect();
     vec![
         Values::BoolBytes(filled.iter().map(|&b| u8::from(b)).collect()),
+        // The bits of the values start at bit 0. The marking, which `markings`
+        // varies, says which records have a value.
         Values::BoolBits(filled.clone(), packed(&filled, 0)),
     ]
 }
 
-/// The text layouts that the runner builds, one setting each. The property
-/// tests draw the other strides, leads and slacks.
+/// The text layouts that the runner builds, one setting each. A lead of 1
+/// puts a byte before the first text, a step of 2 puts a filler between two
+/// rows, a slack of 0 lets the longest text fill its cell, and a slack of 1
+/// leaves a zero after it. The property tests draw the other settings.
 const TEXT_LAYOUTS: [TextLayout; 8] = [
     TextLayout::Offsets {
         lead: 1,
@@ -524,22 +547,28 @@ const LIST_LAYOUTS: [ListLayout; 9] = [
 /// type. Returns a refusal when the elements have two types or an int
 /// element does not fit `i64`.
 fn list_columns(lists: &[Option<Vec<Value>>], field: &[Segment]) -> Result<Vec<Values>, Refusal> {
+    // A record without a list gets no elements, and the marking that `forms`
+    // builds says that it has no value.
     let sizes: Vec<usize> = lists
         .iter()
         .map(|l| l.as_ref().map_or(0, Vec::len))
         .collect();
+    // The first `flatten` skips the records without a list, and the second
+    // takes the elements of each list.
     let items: Vec<&Value> = lists.iter().flatten().flatten().collect();
     let present: Vec<bool> = items.iter().map(|v| **v != Value::Null).collect();
     let element_sets = match one_type(items.iter().copied(), field)? {
         Some(ValueType::Int) => {
+            // A null element takes 0, which its mask byte hides.
             let ints = items.iter().map(|v| match v {
                 Value::Int(i) => *i,
                 _ => 0,
             });
             let mut elements = Vec::new();
             for i in ints {
-                // The element column holds `i64`, so an element above
-                // `i64::MAX` refuses the field.
+                // The element column of `ListValues` holds `i64`, so an
+                // element outside the range of `i64` refuses the field. The
+                // int entries pin the other int types.
                 let element = i64::try_from(i).map_err(|_| Refusal::ElementOutsideI64 {
                     field: field.to_vec(),
                     element: i,
@@ -591,14 +620,15 @@ fn list_columns(lists: &[Option<Vec<Value>>], field: &[Segment]) -> Result<Vec<V
         .collect())
 }
 
-/// The stride of every column that the runner builds. The property tests draw
-/// the other strides.
+/// The stride of every column that the runner builds, the `step` of
+/// `Field::new`: one value per record. The property tests of `evaluation.rs`
+/// draw strides of 1 and 2.
 const STRIDE: usize = 1;
 
 /// Returns every form of a field whose records hold `values`: each column
 /// type and layout that holds them, with each marking that can express its
-/// nulls. `literals` are the number literals of the rule. Returns a refusal
-/// when no column holds the values.
+/// nulls. `literals` are the number literals of the rule, which decide the
+/// float widths. Returns a refusal when no column holds the values.
 fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<Field>, Refusal> {
     // The function finds the one type of the field, builds a column of that
     // type in each form, and pairs each column with each marking.
@@ -607,9 +637,11 @@ fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<F
     //    field when two types occur.
     // 2. It builds the columns of that type, or of every scalar type when
     //    every value is a null. A null record takes a filler value, which the
-    //    marking hides. A field of nulls gets no list column, because two
-    //    list fields make bind refuse `==` and a search for a list.
-    // 3. It pairs each column with each marking.
+    //    marking hides. A field of nulls gets no list column: two such
+    //    fields would get list columns in the same batch, and bind refuses
+    //    `==` of two lists.
+    // 3. It pairs each column with each marking, so that every column form
+    //    of the field runs.
 
     // 1. find the type
     let value_type = one_type(values, field)?;
@@ -627,6 +659,8 @@ fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<F
     let floats = || -> Vec<Option<f64>> {
         values
             .iter()
+            // A JSON float has the width `F64`, so the width carries nothing
+            // here.
             .map(|v| match v {
                 Value::Float(x, _) => Some(*x),
                 _ => None,
@@ -674,7 +708,9 @@ fn forms(values: &[Value], field: &[Segment], literals: &[Expr]) -> Result<Vec<F
         ]
         .concat(),
     };
-    // A negative int and an int above `i64::MAX` fit no int type.
+    // Only a field of ints can get no column, when a negative int and an int
+    // above `i64::MAX` fit no int type. Every other builder builds at least
+    // one column, so the ints below are not empty.
     if columns.is_empty() {
         let ints: Vec<i128> = ints().into_iter().flatten().collect();
         return Err(Refusal::NoIntType {
@@ -707,7 +743,8 @@ fn batches(fields: &[Option<Vec<Field>>], rows: usize) -> Vec<Table> {
         .map(|i| Table {
             rows,
             // Each form of each field runs at least once, and the count of
-            // batches is that of the field with the most forms.
+            // batches is that of the field with the most forms. `forms`
+            // never returns an empty list, so the modulo never divides by 0.
             fields: fields
                 .iter()
                 .map(|f| f.as_ref().map(|forms| forms[i % forms.len()].clone()))
@@ -820,17 +857,19 @@ fn refusal_of(e: &Entry) -> Option<Refusal> {
     if let Err(error) = validate(&e.rule) {
         return Some(Refusal::Invalid(error));
     }
-    // The sample rate and the scope decide whether a rule applies to a
-    // record, which happens above evaluation (ADR-0033).
+    // A sensor decides with the sample rate and the scope whether it
+    // evaluates a rule on a record at all (ADR-0033). Validation above
+    // refuses a rate outside (0, 1], so only a rate below 1 gets here.
     if e.rule.sample_rate < 1.0 {
         return Some(Refusal::Sampled(e.rule.sample_rate));
     }
     (!e.rule.scope.is_empty()).then(|| Refusal::Scoped(e.rule.scope.clone()))
 }
 
-/// Compares the outcome of each record with the one it expects, in the batch
-/// `whole` and in `alone`, where `alone[r]` ran record `r` by itself. Returns
-/// one mismatch for each record and run that differs, in the form `form`.
+/// Compares the outcome of each record with the outcome it expects, once in
+/// the batch `whole` and once in `alone[r]`, which ran record `r` by itself.
+/// Returns a mismatch with the name `form` for each comparison that
+/// differs.
 fn mismatches_of(
     records: &[Record],
     whole: &Outcomes,
@@ -841,8 +880,9 @@ fn mismatches_of(
         .iter()
         .enumerate()
         .flat_map(|(r, record)| {
-            // The batch answers for record `r` at its row, and a batch of one
-            // record answers at row 0.
+            // The program holds the entry's one rule, so its outcomes are at
+            // index 0. The batch answers for record `r` at its row, and a
+            // batch of one record answers at row 0.
             [
                 (Run::Batch, whole.rules()[0].outcome(r)),
                 (Run::Alone, alone[r].rules()[0].outcome(0)),
@@ -869,7 +909,9 @@ fn merge_mismatches(raw: Vec<Mismatch>) -> Vec<Mismatch> {
     let mut merged: Vec<Mismatch> = Vec::new();
     for m in raw {
         // A record alone and the same record in the batch are two mismatches,
-        // because ADR-0037 asks both to agree with the fixture.
+        // because ADR-0037 asks both to agree with the fixture. `raw` arrives
+        // in the order of the batches, so the mismatch kept names the first
+        // form that showed it.
         match merged
             .iter_mut()
             .find(|k| k.record == m.record && k.run == m.run)
@@ -887,21 +929,22 @@ fn merge_mismatches(raw: Vec<Mismatch>) -> Vec<Mismatch> {
 /// the entry, when the rule does not plan or bind, or when a field fits no
 /// column.
 fn check_entry(e: &Entry) -> Result<Vec<Mismatch>, Refusal> {
-    // The function holds the rule to the checks a sensor relies on, plans it
-    // once, and runs each batch of forms as one batch and as single records.
+    // The function checks that the entry can run, plans its rule once, and
+    // runs each batch of forms as one batch and as single records.
     //
     // 1. It refuses the entry where `refusal_of` finds a reason, before any
     //    work.
     // 2. It plans the rule once, because the program depends on the rule
     //    alone and not on the column types.
     // 3. It builds the forms of each field the program reads, in the
-    //    program's order, with the rule's number literals for the float
-    //    widths.
-    // 4. It binds each batch, runs it whole and record by record, and
-    //    compares each outcome with the expected one, which gives one raw
-    //    mismatch per form.
-    // 5. It merges the raw mismatches, so a record is reported once however
-    //    many forms show it.
+    //    program's order. The rule's number literals decide which float
+    //    widths it builds.
+    // 4. It binds each batch that `batches` pairs from the forms, runs it
+    //    whole and each record alone, and keeps each record whose outcome
+    //    differs, once per batch.
+    // 5. It merges the mismatches of a record per run, so a record is
+    //    reported at most once in the batch and once alone, with the count
+    //    of the batches that showed it.
 
     // 1. refuse what cannot be checked
     if let Some(r) = refusal_of(e) {
@@ -918,17 +961,22 @@ fn check_entry(e: &Entry) -> Result<Vec<Mismatch>, Refusal> {
         .paths()
         .iter()
         .map(|p| match field_values(&e.records, p)? {
+            // A field that no record holds gets no column, and the rule reads
+            // it as a null on every record.
             None => Ok(None),
             Some(values) => forms(&values, p, &literals).map(Some),
         })
         .collect::<Result<Vec<_>, _>>()?;
 
     // 4. run each batch
-    // The batch's fields are in the program's order, so the order of the
-    // columns is the identity.
+    // `order[k]` is the index in the batch of the program's field `k`, and the
+    // batch holds the fields in the program's order.
     let order: Vec<usize> = (0..fields.len()).collect();
     let mut raw = Vec::new();
     for t in batches(&fields, e.records.len()) {
+        // Bind refuses `==` of two lists and a search for a list, and the
+        // types of the fields are the same in every batch of the entry, so a
+        // refusal concerns the entry and no single form.
         let bound = t.bind(&program, &order).map_err(Refusal::Unbound)?;
         let names: Vec<String> = t.fields.iter().flatten().map(form_name).collect();
         let form = if names.is_empty() {
@@ -1013,8 +1061,8 @@ fn check_suite(files: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// The id of the rules that the tests below build: the version 7 UUID that
-/// the fixtures use.
+/// The id of the rules that the tests below build, as the fixtures write it:
+/// the version digit 7 and the variant bits 10, and zeros elsewhere.
 const RULE_ID: Uuid = Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0000);
 
 /// Builds the path of the one key `name`.
@@ -1038,8 +1086,9 @@ fn entry_over_x(rule: Rule, xs: &[JsonValue], outcome: FixtureOutcome) -> Entry 
     }
 }
 
-/// Generates a float: half of the time a half, which converts to `f16` and
-/// back, so the narrow widths are built, and otherwise any float of a range.
+/// Generates a float. Half of the floats are multiples of 0.5 between -32 and
+/// 32, which `f16` holds exactly, so the runner also builds the narrow widths
+/// for them.
 fn float_value() -> impl Strategy<Value = Value> {
     prop_oneof![(-64i32..64).prop_map(|h| f64::from(h) / 2.0), -1e6..1e6f64]
         .prop_map(|x| Value::Float(x, Width::F64))
@@ -1048,6 +1097,8 @@ fn float_value() -> impl Strategy<Value = Value> {
 /// Generates a value of the scalar type `t`.
 fn scalar_value(t: ValueType) -> BoxedStrategy<Value> {
     match t {
+        // This builds list elements, which are `i64` in every form, so a small
+        // range serves. The int fields draw from the whole range.
         ValueType::Int => (-1000i64..1000).prop_map(|i| Value::Int(i.into())).boxed(),
         ValueType::Float => float_value().boxed(),
         ValueType::Bool => any::<bool>().prop_map(Value::Bool).boxed(),
@@ -1125,10 +1176,12 @@ proptest! {
         .. ProptestConfig::default()
     })]
 
-    /// The runner's builders keep each value and each null of a field in
-    /// every form they build, as `Field::value` reads the form.
+    /// Each form that the runner builds for a field gives back, through
+    /// `Field::value`, the value or the null of every record.
     #[test]
     fn every_form_keeps_the_values_of_its_field(values in field_of_one_type()) {
+        // Without literals the float widths depend on the values alone.
+        // `numbers.json` pins the literals.
         let built = forms(&values, &path_of("x"), &[]).expect("one type per field");
         for form in &built {
             for (r, v) in values.iter().enumerate() {
@@ -1191,12 +1244,10 @@ type FieldRow<'a> = (&'a str, &'a [Segment], Vec<JsonValue>, fn(&Refusal) -> boo
 type EntryRow = (&'static str, Entry, fn(&Refusal) -> bool);
 
 #[test]
-fn a_field_that_no_column_holds_is_refused() {
+fn a_field_that_the_runner_cannot_build_is_refused() {
     let x = path_of("x");
     let ab = vec![Segment::Key("a".into()), Segment::Key("b".into())];
     let indexed = vec![Segment::Key("x".into()), Segment::Index(0)];
-    // Each row is a name, a path, the records, and whether the refusal is
-    // the expected one.
     let rows: [FieldRow<'_>; 9] = [
         (
             "an int and a text",
@@ -1249,9 +1300,13 @@ fn a_field_that_no_column_holds_is_refused() {
             .into_iter()
             .map(|v| Record {
                 values: v.as_object().expect("a record is an object").clone(),
+                // The outcome plays no part in a refusal.
                 outcome: FixtureOutcome::NotMatched,
             })
             .collect();
+        // The path rows refuse in `field_values` and the rest in `forms`, so
+        // every row that reaches `forms` holds the field. No row holds a
+        // float, so the literals change nothing.
         let refusal = field_values(&records, path)
             .and_then(|values| forms(&values.expect("a record holds the field"), path, &[]))
             .err()
@@ -1263,6 +1318,8 @@ fn a_field_that_no_column_holds_is_refused() {
 #[test]
 fn an_entry_that_cannot_be_checked_is_refused() {
     let rule = || observing(RULE_ID, Expr::Bool(true));
+    // An entry of one record that the rule `True` matches, so that only the
+    // rule decides the refusal.
     let one = |rule: Rule| entry_over_x(rule, &[json!(1)], FixtureOutcome::Matched);
     let sampled = Rule {
         sample_rate: 0.5,
@@ -1297,7 +1354,7 @@ fn an_entry_that_cannot_be_checked_is_refused() {
 }
 
 #[test]
-fn a_file_that_specifies_nothing_fails() {
+fn a_file_that_cannot_be_checked_fails() {
     // Each row is a name and the text of a file. Each file gives one line,
     // which fails the suite. The sampled rule stands for every refusal of an
     // entry, which `an_entry_that_cannot_be_checked_is_refused` lists.
@@ -1354,7 +1411,10 @@ fn the_mismatches_of_a_record_merge_into_one_per_run() {
         raw(0, Run::Alone, "B"),
         raw(0, Run::Batch, "B"),
     ]);
+    // Sets the count of the forms of a merged mismatch.
     let counted = |m: Mismatch, form_count| Mismatch { form_count, ..m };
+    // The merge sorts by record and then by run, batch before alone. Record
+    // 0 alone showed first in form A and again in form B.
     assert_eq!(
         merged,
         [
@@ -1380,7 +1440,9 @@ fn a_wrong_expected_outcome_is_reported() {
         .map(|m| (m.record, m.run, m.form_count))
         .collect();
     // Both values fit every int type, and no record lacks a value, so the
-    // field has 8 int types and 4 markings, and 32 forms show the mismatch.
+    // field has 8 int types and 4 markings: none, a bitmap from bit 0, one
+    // from bit 3, and a byte mask. 32 forms show the mismatch, and the batch
+    // comes before alone.
     assert_eq!(runs, [(0, Run::Batch, 32), (0, Run::Alone, 32)]);
 }
 
