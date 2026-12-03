@@ -57,8 +57,10 @@ executor knows no rule text.
 
 **How to**:
 
-- `cargo test -p trapperkeeper-engine --test evaluation` runs the tests of the
-  executor.
+- `cargo test -p trapperkeeper-engine --test conformance` runs the fixtures of
+  `conformance/`, which pin what the executor gives for each kind of
+  expression, and `--test evaluation` runs the tests that a fixture cannot
+  express and the property tests of the executor.
 - A new number type needs a variant of `Ints` or `Floats` and a line in the
   list of `numbers!` in `src/column/values.rs`. The list writes the type's
   `Number` impl, its `NumberType` variant and its arm in `with_int!`,
