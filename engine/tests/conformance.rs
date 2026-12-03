@@ -488,15 +488,16 @@ const TEXT_LAYOUTS: [TextLayout; 8] = [
 ];
 
 /// Returns the text columns of `texts`, one per layout in `TEXT_LAYOUTS`. The
-/// fixed-width cells are left out where a text holds U+0000.
+/// fixed-width cells of numpy `S` and `U` arrays are left out where a text
+/// ends in U+0000.
 fn text_columns(texts: &[Option<String>]) -> Vec<Values> {
     let filled: Vec<String> = texts
         .iter()
         .map(|t| t.clone().unwrap_or_default())
         .collect();
     // A cell pads a text with zeros, so a U+0000 at its end would read as
-    // padding.
-    let cells_hold = !filled.iter().any(|t| t.contains('\0'));
+    // padding. A U+0000 inside a text stays.
+    let cells_hold = !filled.iter().any(|t| t.ends_with('\0'));
     TEXT_LAYOUTS
         .into_iter()
         .filter(|l| cells_hold || !matches!(l, TextLayout::Bytes { .. } | TextLayout::Utf32 { .. }))
