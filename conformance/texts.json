@@ -7,9 +7,7 @@
       "expression": {
         "eq": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 1
@@ -39,9 +37,7 @@
         "not": {
           "eq": [
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             },
             {
               "int": 1
@@ -71,9 +67,7 @@
       "expression": {
         "ne": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "int": 1
@@ -103,9 +97,7 @@
         "not": {
           "ne": [
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             },
             {
               "int": 1
@@ -135,9 +127,7 @@
       "expression": {
         "lt": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "text": "b"
@@ -169,9 +159,7 @@
         "not": {
           "lt": [
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             },
             {
               "text": "b"
@@ -203,9 +191,7 @@
       "expression": {
         "eq": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "text": "café"
@@ -241,6 +227,37 @@
     ]
   },
   {
+    "note": "`x == \"a\\u0000b\"`: a U+0000 inside a text is a character like any other, also in the fixed-width cells of numpy `S` and `U` arrays.",
+    "rule": {
+      "rule_id": "00000000-0000-7000-8000-000000000000",
+      "action": "observe",
+      "expression": {
+        "eq": [
+          {
+            "field": ["x"]
+          },
+          {
+            "text": "a\u0000b"
+          }
+        ]
+      }
+    },
+    "records": [
+      {
+        "values": {
+          "x": "a\u0000b"
+        },
+        "outcome": "matched"
+      },
+      {
+        "values": {
+          "x": "ab"
+        },
+        "outcome": "not matched"
+      }
+    ]
+  },
+  {
     "note": "`x != \"a\"` over texts, with a missing value that is unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
@@ -248,9 +265,7 @@
       "expression": {
         "ne": [
           {
-            "field": [
-              "x"
-            ]
+            "field": ["x"]
           },
           {
             "text": "a"
@@ -286,9 +301,7 @@
         "not": {
           "ne": [
             {
-              "field": [
-                "x"
-              ]
+              "field": ["x"]
             },
             {
               "text": "a"
@@ -324,14 +337,10 @@
       "expression": {
         "eq": [
           {
-            "field": [
-              "a"
-            ]
+            "field": ["a"]
           },
           {
-            "field": [
-              "b"
-            ]
+            "field": ["b"]
           }
         ]
       }

@@ -1391,6 +1391,23 @@ fn a_null_on_the_path_is_a_value_and_a_missing_key_is_none() {
 }
 
 #[test]
+fn only_a_text_that_ends_in_u0000_drops_the_cell_layouts() {
+    // `TEXT_LAYOUTS` holds 8 layouts, of which the byte cells and the UTF-32
+    // cells are the 2 that a trailing U+0000 rules out.
+    let rows = [
+        ("an inner U+0000", "a\0b", 8),
+        ("a trailing U+0000", "ab\0", 6),
+    ];
+    for (name, text, layouts) in rows {
+        assert_eq!(
+            text_columns(&[Some(text.to_owned())]).len(),
+            layouts,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn an_empty_list_of_fixture_files_fails() {
     assert_eq!(check_suite(&[]).len(), 1);
 }
