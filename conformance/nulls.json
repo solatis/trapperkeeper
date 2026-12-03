@@ -176,7 +176,7 @@
     ]
   },
   {
-    "note": "A field whose every value is a null gives unknown in every column type.",
+    "note": "A field whose every value is a null gives unknown in every scalar column type.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",

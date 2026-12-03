@@ -130,7 +130,7 @@
     ]
   },
   {
-    "note": "Only numbers can be ordered, so `<` on booleans faults, except where the value is missing, which stays unknown.",
+    "note": "Only numbers can be ordered, so `<` on booleans faults, unlike SQL, which orders false before true. A missing value stays unknown.",
     "rule": {
       "rule_id": "00000000-0000-7000-8000-000000000000",
       "action": "observe",
