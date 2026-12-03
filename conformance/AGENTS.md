@@ -6,16 +6,23 @@ outcome that an entry expects for each of its records. Each SDK reads these
 files in a test runner of its own, in the test framework of its language. The
 engine is the Rust core that every SDK embeds (ADR-0038), and its runner is
 `engine/tests/conformance.rs`, which `cargo test` runs. A host engine such as
-Spark runs the rules in its own executor instead of the engine (ADR-0040).
+Spark runs the rules in its own executor and not in the Rust core, and its
+runner holds its outcomes to these fixtures (ADR-0040).
 
 The fixtures use the words of ADR-0005. A null is a value that is not there.
 A comparison with a null is unknown, and a rule whose result is unknown does
-not match. A fault means that the rule cannot be evaluated on a record, such
-as `x < 1` where `x` holds a text, and the record reports the fault instead of
-an outcome. The engine reads a batch of records as columns, one column per
-field. A column form is one way to lay out a field in memory: its type, such
-as `u8` or `f16`, its layout, such as Arrow string views, and its marking, the
-bitmap or byte mask that says which records have no value.
+not match. A fault means that the rule cannot be evaluated on a record, and
+the record's outcome names the fault:
+
+- `incompatible`: `in` with a value it cannot search, such as `5 in "abc"`.
+- `unordered`: an ordering with a value that is no number, such as `x < 1`
+  where `x` holds a text.
+- `not_boolean`: a value that is no boolean used as a condition.
+
+The engine reads each field of a batch of records as a column. A column form
+is one way to store that column. It has a type, such as `u8` or `f16`, a
+layout, such as Arrow string views, and a marking. The marking is the bitmap
+or the byte mask that says which records have no value.
 
 **Map**:
 
@@ -48,24 +55,29 @@ bitmap or byte mask that says which records have no value.
 - An entry declares no column types. A runner builds every column form that
   holds the values of a field, such as each int type from `u8` up for the
   values 0 and 255, and runs the records in each form, as one batch and one by
-  one.
-- `5` is an int and `5.0` is a float. An int and a float are two types.
+  one. A field whose every value is null runs in every scalar type.
+- `5` is an int and `5.0` is a float. An int and a float are two types of
+  column, although a rule compares them as numbers.
 - A runner reads a number exactly: an int stays an int, and a float stays a
   float, such as with `UseNumber` in Go's `encoding/json`. A zero int is
   written `0`, because the JSON reader of the engine's tests reads `-0` as a
   float. An int that fits neither a signed nor an unsigned 64-bit int, such as
-  18446744073709551616, reads as a float for the same reason.
+  18446744073709551616, reads as a float for the same reason. These limits
+  are those of the engine's JSON reader, and the runner of an SDK has the
+  limits of its own reader.
 - A field holds one type in all records of an entry, such as ints or texts.
   Its nulls do not count as a type. A runner refuses an entry whose field
   mixes types, because no column holds two types yet (ADR-0006).
 - A rule that gives unknown counts as not matched, so the outcome alone does
   not tell unknown from false. Every entry whose rule gives unknown on a
-  record is followed by a sibling entry with the negated rule. The negation
+  record has a sibling entry with the negated rule, the next entry in the
+  file. The negation
   of false matches, and the negation of unknown does not (ADR-0006).
 - Each rule uses the id `00000000-0000-7000-8000-000000000000`, the action
-  `observe`, a sample rate of 1 and no scope. A rule format needs an id and an
-  action, and neither changes the outcome. A sample rate and a scope decide
-  whether a sensor applies a rule at all, so a runner refuses them.
+  `observe`, no sample rate, which means a rate of 1, and no scope. The JSON
+  form of a rule needs an id and an action, and neither changes the outcome. A
+  sample rate and a scope decide whether a sensor applies a rule at all, so a
+  runner refuses a rate below 1 and any scope tag.
 - An entry that pins a difference from SQL says so in its `note` (ADR-0005).
 
 **Why**:
