@@ -102,8 +102,8 @@ input to the model.
 The conformance suite is a set of language-neutral fixtures. Each entry holds a
 rule, records and the expected outcome of each record. The fixtures define what
 each kind of expression gives and when a rule cannot be evaluated (`adr/0006`).
-Every SDK must pass them, and they are the specification of evaluation. `conformance/AGENTS.md`
-describes the format of a file.
+Every SDK must pass them, and they are the specification of evaluation.
+`conformance/AGENTS.md` describes the format of a file.
 
 ## Flows
 
