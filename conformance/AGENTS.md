@@ -4,25 +4,11 @@
 record (ADR-0006). Each file covers one subject. Every SDK must give the
 outcome that an entry expects for each of its records. Each SDK reads these
 files in a test runner of its own, in the test framework of its language. The
-engine is the Rust core that every SDK embeds (ADR-0038), and its runner is
-`engine/tests/conformance.rs`, which `cargo test` runs. A host engine such as
-Spark runs the rules in its own executor and not in the Rust core, and its
-runner holds its outcomes to these fixtures (ADR-0040).
+engine is the Rust core that serves every SDK (ADR-0038), and its runner is
+`engine/tests/conformance.rs`, which `cargo test` runs.
 
-The fixtures use the words of ADR-0005. A null is a value that is not there.
-A comparison with a null is unknown, and a rule whose result is unknown does
-not match. A fault means that the rule cannot be evaluated on a record, and
-the record's outcome names the fault:
-
-- `incompatible`: `in` with a value it cannot search, such as `5 in "abc"`.
-- `unordered`: an ordering with a value that is no number, such as `x < 1`
-  where `x` holds a text.
-- `not_boolean`: a value that is no boolean used as a condition.
-
-The engine reads each field of a batch of records as a column. A column form
-is one way to store that column. It has a type, such as `u8` or `f16`, a
-layout, such as Arrow string views, and a marking. The marking is the bitmap
-or the byte mask that says which records have no value.
+The fixtures use the words of ADR-0005, and the invariants below say what
+each word means in a fixture.
 
 **Map**:
 
@@ -43,8 +29,15 @@ or the byte mask that says which records have no value.
   with the expression as a tree (ADR-0033). `records` lists the records.
 - A record has two properties. `values` is a JSON object with the record's
   fields. `outcome` is `"matched"`, `"not matched"` or `{"fault": "<kind>"}`,
-  where the kind is `incompatible`, `unordered` or `not_boolean`, the three
-  faults of ADR-0005. A runner fails on any other property.
+  where the kind is one of the three faults of ADR-0005. A runner fails on any
+  other property.
+- A null is a value that is not there. A comparison with a null is unknown,
+  and a rule whose result is unknown does not match. A fault means that the
+  rule cannot be evaluated on a record, and the record's outcome names it:
+  - `incompatible`: `in` with a value it cannot search, such as `5 in "abc"`.
+  - `unordered`: an ordering with a value that is no number, such as `x < 1`
+    where `x` holds a text.
+  - `not_boolean`: a value that is no boolean used as a condition.
 - A key that a record leaves out is a missing value, and a missing value is a
   null, as `null` is (ADR-0005). A field that no record holds has no column,
   and a rule that reads it reads a null on every record. A field is a path of
@@ -52,6 +45,10 @@ or the byte mask that says which records have no value.
 - The expression is the tree of ADR-0033: each node is an object whose one key
   names its kind, such as `{"int": 5}`, except the literal `None`, which is
   the bare string `"none"`.
+- The engine reads each field of a batch of records as a column. A column
+  form is one way to store that column. It has a type, such as `u8` or `f16`,
+  a layout, such as Arrow string views, and a marking, the bitmap or byte mask
+  that says which records have no value.
 - An entry declares no column types. A runner builds every column form that
   holds the values of a field, such as each int type from `u8` up for the
   values 0 and 255, and runs the records in each form, as one batch and one by
@@ -82,8 +79,8 @@ or the byte mask that says which records have no value.
 
 **Why**:
 
-- The fixtures are the specification of evaluation, and their outcomes and
-  the runner's checks: ADR-0006.
+- Why the fixtures specify evaluation, which outcomes a record can have and
+  what the runner checks: ADR-0006.
 - The vocabulary of null, unknown, fault and off: ADR-0005.
 - The JSON form of a rule: ADR-0033.
 - Single records and a batch give the same outcome: ADR-0037.
