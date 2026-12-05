@@ -597,28 +597,8 @@ unsafe impl Fields for SixteenBytes {
     )];
 }
 
-/// A struct of 24 bytes.
-type TwentyFourBytes = [u64; 3];
-
-// SAFETY: none. An `Option<u64>` takes 16 bytes, so at offset 16 it ends at
-// byte 32 of a 24-byte struct, where a plain `u64` would fit. `find` reads no
-// memory.
-unsafe impl Fields for TwentyFourBytes {
-    const FIELDS: &'static [StructField] = &[StructField::option::<u64>("a", 16)];
-}
-
-/// A struct of 12 bytes.
-type TwelveBytes = [u32; 3];
-
-// SAFETY: none. A `Nullable<u32>` takes 8 bytes, so at offset 8 it ends at
-// byte 16 of a 12-byte struct, where a plain `u32` would fit. `find` reads no
-// memory.
-unsafe impl Fields for TwelveBytes {
-    const FIELDS: &'static [StructField] = &[StructField::nullable::<u32>("a", 8)];
-}
-
 /// `find` checks each placed field at its offset from the start of the outer
-/// struct, with the size of the field's type in its shape.
+/// struct.
 #[cfg(debug_assertions)]
 #[test]
 fn find_checks_each_placed_field_against_the_outer_struct() {
@@ -630,14 +610,6 @@ fn find_checks_each_placed_field_against_the_outer_struct() {
         (
             "nested_field_past_the_end",
             find_panics::<SixteenBytes>("n.x is None"),
-        ),
-        (
-            "option_past_the_end",
-            find_panics::<TwentyFourBytes>("a is None"),
-        ),
-        (
-            "nullable_past_the_end",
-            find_panics::<TwelveBytes>("a is None"),
         ),
     ];
     for (name, panicked) in cases {

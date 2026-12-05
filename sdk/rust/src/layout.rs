@@ -158,7 +158,7 @@ mod tests {
 
     use super::{Place, debug_assert_fits};
     use crate::fields::Value;
-    use crate::leaf::LeafValue;
+    use crate::leaf::{InPlaceValue, LeafValue};
 
     /// A struct of 16 bytes, aligned to 4.
     #[repr(C, align(4))]
@@ -173,14 +173,26 @@ mod tests {
     }
 
     /// A debug build panics on a placed field that runs past the end of the
-    /// struct, on a misaligned offset, and in a struct whose alignment is below
-    /// the field's.
+    /// struct, measured at the size of the field's type in its shape, on a
+    /// misaligned offset, and in a struct whose alignment is below the
+    /// field's.
     #[test]
     fn a_field_that_does_not_fit_fails_the_debug_check() {
         // Each case fails one condition of the check alone.
-        let cases: [(&str, fn()); 3] = [
+        let cases: [(&str, fn()); 5] = [
             ("past_the_end", || {
                 debug_assert_fits::<Block>(plain::<u32>(16));
+            }),
+            // An `Option<u32>` takes 8 bytes, so at offset 12 it ends at byte
+            // 20 of the 16, where a plain `u32` would fit.
+            ("option_past_the_end", || {
+                let value = Value::Option(u32::LEAF);
+                debug_assert_fits::<Block>(Place { offset: 12, value });
+            }),
+            // A `Nullable<u32>` takes 8 bytes too.
+            ("nullable_past_the_end", || {
+                let value = Value::Nullable(u32::NULLABLE);
+                debug_assert_fits::<Block>(Place { offset: 12, value });
             }),
             ("misaligned_offset", || {
                 debug_assert_fits::<Block>(plain::<u32>(2));
