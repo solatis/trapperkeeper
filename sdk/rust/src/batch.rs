@@ -8,7 +8,7 @@ use trapperkeeper_engine::column::Column;
 
 use crate::fields::{Fields, Value};
 use crate::layout::{FieldPlaces, Place};
-use crate::leaf::{Copied, ReadPlain, Records};
+use crate::leaf::{Copied, ReadPlain, RecordMemory};
 
 /// The column of one field of a batch: read in place from the slice, or built
 /// from what the batch wrote.
@@ -26,7 +26,7 @@ enum FieldColumn<'a> {
 ///
 /// Each record holds the field that `place` describes, aligned for its type,
 /// and the width of a record is a multiple of the field's alignment.
-unsafe fn read_field(records: Records<'_>, place: Place) -> FieldColumn<'_> {
+unsafe fn read_field(records: RecordMemory<'_>, place: Place) -> FieldColumn<'_> {
     let at = place.offset;
     match place.value {
         Value::Plain(leaf) => match leaf.read_plain {
@@ -52,7 +52,7 @@ pub(crate) struct StructBatch<'a> {
 impl<'a> StructBatch<'a> {
     /// Reads or copies the fields at `places` from `records`.
     pub(crate) fn read<S: Fields>(places: &FieldPlaces<S>, records: &'a [S]) -> Self {
-        let memory = Records::of(records);
+        let memory = RecordMemory::of(records);
         let fields = places
             .places()
             .iter()

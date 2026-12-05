@@ -13,7 +13,7 @@ use trapperkeeper_engine::column::{Booleans, Column, Marking, Number, Piece, Str
 /// the address of the first record, the width of a record and the number of
 /// records.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Records<'a> {
+pub(crate) struct RecordMemory<'a> {
     first: *const u8,
     stride: usize,
     len: usize,
@@ -22,7 +22,7 @@ pub(crate) struct Records<'a> {
     borrow: PhantomData<&'a [u8]>,
 }
 
-impl<'a> Records<'a> {
+impl<'a> RecordMemory<'a> {
     /// Returns the memory of `records`.
     pub(crate) fn of<S>(records: &'a [S]) -> Self {
         Self {
@@ -46,7 +46,7 @@ impl<'a> Records<'a> {
 ///
 /// Each record holds a `T` at `offset`, aligned for `T`, and the width of a
 /// record is a positive multiple of the alignment of `T`.
-unsafe fn stride_field<T: Copy>(records: Records<'_>, offset: usize) -> Strided<'_, T> {
+unsafe fn stride_field<T: Copy>(records: RecordMemory<'_>, offset: usize) -> Strided<'_, T> {
     // An empty slice has a dangling address, from which an in-bounds add of
     // `offset` would be undefined, and a run of zero rows reads nothing.
     let first = records.first.wrapping_byte_add(offset).cast::<T>();
@@ -61,7 +61,7 @@ unsafe fn stride_field<T: Copy>(records: Records<'_>, offset: usize) -> Strided<
 ///
 /// `row` is below the number of records, and each record holds a `T` at
 /// `offset`, aligned for `T`.
-unsafe fn field_at<'a, T: 'a>(records: Records<'a>, row: usize, offset: usize) -> &'a T {
+unsafe fn field_at<'a, T: 'a>(records: RecordMemory<'a>, row: usize, offset: usize) -> &'a T {
     // SAFETY: the record at `row` lies inside the slice, the caller promises
     // an aligned `T` at `offset` of it, and the slice's borrow keeps it alive
     // for `'a`.
@@ -184,10 +184,10 @@ impl Footprint {
 }
 
 /// Reads a number or boolean field in place over a slice of records.
-pub(crate) type ReadInPlace = for<'a> unsafe fn(Records<'a>, usize) -> Column<'a>;
+pub(crate) type ReadInPlace = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Column<'a>;
 
 /// Writes a text field or an `Option` field once per batch.
-pub(crate) type CopyField = for<'a> unsafe fn(Records<'a>, usize) -> Copied<'a>;
+pub(crate) type CopyField = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Copied<'a>;
 
 /// How the adapter reads a plain field: in place, or written once per batch.
 #[derive(Debug, Clone, Copy)]
@@ -281,7 +281,7 @@ impl<T: InPlaceValue> Nullable<T> {
 /// # Safety
 ///
 /// As for `stride_field`, with a `T` at `offset`.
-unsafe fn read_number<T, C: Number>(records: Records<'_>, offset: usize) -> Column<'_> {
+unsafe fn read_number<T, C: Number>(records: RecordMemory<'_>, offset: usize) -> Column<'_> {
     // `T` and `C` have one size and alignment, and every bit pattern of a `T`
     // is a valid `C`. That holds for a number read as itself and for `isize`
     // and `usize` read as the int of their width.
@@ -299,7 +299,7 @@ unsafe fn read_number<T, C: Number>(records: Records<'_>, offset: usize) -> Colu
 /// # Safety
 ///
 /// As for `stride_field`, with a `bool` at `offset`.
-unsafe fn read_bool(records: Records<'_>, offset: usize) -> Column<'_> {
+unsafe fn read_bool(records: RecordMemory<'_>, offset: usize) -> Column<'_> {
     // SAFETY: a `bool` is one byte that holds 0 or 1, which is a valid `u8`,
     // and the caller promises one at `offset` of each record.
     let values = unsafe { stride_field::<u8>(records, offset) };
@@ -315,7 +315,7 @@ unsafe fn read_bool(records: Records<'_>, offset: usize) -> Column<'_> {
 ///
 /// As for `stride_field`, with a `Nullable<T>` at `offset`.
 unsafe fn read_nullable_number<T: InPlaceValue, C: Number>(
-    records: Records<'_>,
+    records: RecordMemory<'_>,
     offset: usize,
 ) -> Column<'_> {
     // `T` and `C` have one size and alignment, and every bit pattern of a `T`
@@ -338,7 +338,7 @@ unsafe fn read_nullable_number<T: InPlaceValue, C: Number>(
 /// # Safety
 ///
 /// As for `stride_field`, with a `Nullable<bool>` at `offset`.
-unsafe fn read_nullable_bool(records: Records<'_>, offset: usize) -> Column<'_> {
+unsafe fn read_nullable_bool(records: RecordMemory<'_>, offset: usize) -> Column<'_> {
     // SAFETY: a `Nullable<bool>` holds a `bool` at the offset of `value`, and
     // a `bool` is a valid `u8`.
     let values = unsafe { stride_field::<u8>(records, offset + offset_of!(Nullable<bool>, value)) };
@@ -357,7 +357,10 @@ unsafe fn read_nullable_bool(records: Records<'_>, offset: usize) -> Column<'_> 
 /// # Safety
 ///
 /// Each record holds a `T` at `offset`, aligned for `T`.
-unsafe fn write_pieces<T: AsRef<str> + 'static>(records: Records<'_>, offset: usize) -> Copied<'_> {
+unsafe fn write_pieces<T: AsRef<str> + 'static>(
+    records: RecordMemory<'_>,
+    offset: usize,
+) -> Copied<'_> {
     let pieces = (0..records.len())
         .map(|row| {
             // SAFETY: `row` is below the number of records, and the caller
@@ -379,7 +382,7 @@ unsafe fn write_pieces<T: AsRef<str> + 'static>(records: Records<'_>, offset: us
 ///
 /// Each record holds an `Option<T>` at `offset`, aligned for `Option<T>`.
 unsafe fn write_option_pieces<T: AsRef<str> + 'static>(
-    records: Records<'_>,
+    records: RecordMemory<'_>,
     offset: usize,
 ) -> Copied<'_> {
     let mut mask = Vec::with_capacity(records.len());
@@ -408,7 +411,7 @@ unsafe fn write_option_pieces<T: AsRef<str> + 'static>(
 /// Each record holds an `Option<T>` at `offset`, aligned for `Option<T>`.
 /// `C` has the size of `T`, and every bit pattern of a `T` is a valid `C`.
 unsafe fn copy_options<T: InPlaceValue, C: Copy>(
-    records: Records<'_>,
+    records: RecordMemory<'_>,
     offset: usize,
 ) -> (Words, Vec<u8>) {
     const { assert!(size_of::<T>() == size_of::<C>()) };
@@ -439,7 +442,7 @@ unsafe fn copy_options<T: InPlaceValue, C: Copy>(
 /// Each record holds an `Option<T>` at `offset`, aligned for `Option<T>`.
 /// `C` is the engine number type of `T`.
 unsafe fn copy_option_numbers<T: InPlaceValue, C: Number>(
-    records: Records<'_>,
+    records: RecordMemory<'_>,
     offset: usize,
 ) -> Copied<'_> {
     // SAFETY: the caller promises the field, and the engine number type of
@@ -457,7 +460,7 @@ unsafe fn copy_option_numbers<T: InPlaceValue, C: Number>(
 ///
 /// Each record holds an `Option<bool>` at `offset`, aligned for
 /// `Option<bool>`.
-unsafe fn copy_option_booleans(records: Records<'_>, offset: usize) -> Copied<'_> {
+unsafe fn copy_option_booleans(records: RecordMemory<'_>, offset: usize) -> Copied<'_> {
     // SAFETY: the caller promises the field, and a `bool` is a valid `u8`.
     let (words, mask) = unsafe { copy_options::<bool, u8>(records, offset) };
     Copied {
