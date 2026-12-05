@@ -194,8 +194,8 @@ impl<'a, T: TestValue<'a>> TestValue<'a> for Option<T> {
     }
 }
 
-// `cell` takes the value that `get` returns by itself, a local of its own, so
-// `T` must give a cell for the lifetime of that local, whatever it is.
+// `get` returns the value as an owned copy, and `cell` borrows that copy for a
+// moment. The bound lets `T` give a cell for any such borrow.
 impl<'a, T: InPlaceValue + for<'b> TestValue<'b>> TestValue<'a> for Nullable<T> {
     fn draw(d: &mut Draw<'a>) -> Self {
         // The value is drawn also for a missing one, as for an `Option`.
@@ -365,9 +365,8 @@ macro_rules! test_record {
         /// Builds a record from the values of `drawn`.
         fn build<$lt>(drawn: &$lt Drawn) -> TestRecord<$lt> {
             let d = &mut Draw::new(drawn);
-            // A struct literal evaluates its fields in the order written,
-            // which is the order that `Drawn` describes. So the draw that a
-            // failing run prints builds the same record again.
+            // A struct literal evaluates its fields in the order written, so
+            // the fields take the drawn values in the order of this list.
             TestRecord {
                 tag: TestValue::draw(d),
                 inner: build_inner(d),
@@ -474,8 +473,7 @@ proptest! {
         // back.
         //
         // 1. It builds the records from the drawn values.
-        // 2. It plans a rule set that reads every value field, finds where
-        //    each field lies in the struct and builds the batch.
+        // 2. It builds the batch for a rule set that reads every value field.
         // 3. It reads each column at each record and compares it with the
         //    record's own field.
 
@@ -591,7 +589,8 @@ fn the_first_of_two_fields_with_one_key_wins() {
 }
 
 /// An array of 8 bytes. `Fields` takes any type, so an array stands in for a
-/// struct, and no field of a struct goes unread.
+/// struct. A struct here would hold a field that no code reads, which the
+/// lint for dead code refuses.
 type EightBytes = [u64; 1];
 
 // SAFETY: none. The impl lists a `u64` at offset 8 of an 8-byte struct to
