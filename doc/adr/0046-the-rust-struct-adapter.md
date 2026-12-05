@@ -28,8 +28,9 @@ field name. A later derive macro sets the key to the Rust name unless
 The entry names the field's type as a type parameter, such as
 `StructField::plain::<u64>`, and each type that a field can hold implements a
 sealed trait whose constant holds its size, its alignment and the functions
-that read it. The safety contract then reads as "the field at this offset has
-type `T`", and a reader compiled once per type reads the field as itself.
+that read it. An impl then promises, for each field, that the field at its
+offset has type `T`. The compiler writes one reader per type, so the adapter
+reads each field as its own type and needs no table from a tag to a type.
 
 The contract requires every listed field to be aligned for its type, because
 the engine requires every value to be aligned (`adr/0036`). A
@@ -53,8 +54,9 @@ Numbers and booleans are read in place, a stride of the struct's size apart.
 For a `String` or `&str` field, the adapter writes a pointer and a length per
 record once per batch, and the text's bytes stay where they are. It copies an
 `Option` field once per batch into an array, with a byte mask that marks each
-`None`. Copied numbers go into one buffer of 64-bit words, which is aligned
-for every number type, so one function writes any number type.
+`None`. The adapter writes copied numbers one after the other, each at its
+own size, into a buffer of 64-bit words. Such a buffer is aligned for every
+number type, so one function writes any number type.
 
 The crate also offers `Nullable<T>`, `#[repr(C)] { missing: u8, value: T }`,
 for a number or a boolean that may be missing. Its flag byte is the engine's
@@ -66,9 +68,10 @@ and no conversion from or to `Option`, because no pipeline asks for one yet.
 A rule path through nested structs reaches a field by adding the offsets
 along the path. The adapter walks the rule set's field tree from its root
 beside the struct's list of fields, so a shared prefix such as `user` in
-`user.name` and `user.age` is looked up once (`adr/0035`). The places it finds
-carry the struct type, so places found for one struct type cannot read a
-slice of another.
+`user.name` and `user.age` is looked up once (`adr/0035`). The walk gives the
+offset and the type of each field that the rules read, once per struct type.
+The adapter keeps these places under the struct's type, so the places of one
+struct type cannot read a slice of another.
 
 A rule that reads a nested struct itself as a value is refused, with the path
 in the error, because the engine has no column type for an object (owner,
@@ -98,10 +101,10 @@ of every record per batch (owner, 2026-12-05).
 
 We rejected keys that are always the Rust field names (owner, 2026-12-05).
 
-We rejected an enum of leaf types with a macro from each case to its Rust
-type, because a macro arm that holds a text type fails to type-check a body
-that only numbers satisfy, so each use would need its own match over the
-cases.
+We rejected an enum with one case per leaf type and a macro that turns each
+case into its Rust type. Code that reads numbers would then compile once for
+each case, also for the text types, and it does not compile for a text type.
+So each use would need a match of its own over the cases.
 
 We rejected reading `String` through its private layout, because Rust does
 not promise that layout.
@@ -124,13 +127,16 @@ the adapter would copy every field under it on every batch (owner,
 We rejected a public column builder (owner, 2026-12-05), and running the SDK's
 tests under Miri (owner, 2026-12-05).
 
-We rejected a list of number types in the SDK, pinned by the bound
-`T: Number`, because a new engine type would be missing in the SDK until
-someone adds it. A blanket impl over every `Number` conflicts with the impls
-for `bool`, `String` and `&str`, because `Number` is a trait of another crate.
+We rejected a second list of number types in the SDK, because a number type
+added to the engine would be missing in the SDK until someone added it there
+too. We also rejected one impl for every type that implements the engine's
+`Number`, because Rust then refuses the impls for `bool`, `String` and `&str`
+beside it: `Number` belongs to another crate, which could implement it for
+those types later.
 
-We rejected one buffer per number type for the copies, because every match
-over the thirteen cases would repeat the list of types.
+We rejected one buffer per number type for the copies. The buffer would be an
+enum with a case for each of the engine's eleven number types, and every match
+over it would list the types again.
 
 ## Consequences
 
