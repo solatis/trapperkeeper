@@ -26,9 +26,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
 use trapperkeeper_engine::Rule;
-use trapperkeeper_engine::column::{
-    Booleans, Column, Fixed, Floats, Ints, Marking, Piece, Strided, Text, Units,
-};
+use trapperkeeper_engine::column::{Booleans, Column, Fixed, Marking, Piece, Strided, Text, Units};
 use trapperkeeper_engine::exec::{BindError, Fault, Outcome, SchemaMismatch};
 use trapperkeeper_engine::expr::{Expr, Segment};
 use trapperkeeper_engine::plan::{Program, plan};
@@ -71,8 +69,8 @@ use Outcome::{Matched, NotEvaluated, NotMatched};
 #[test]
 fn a_float_literal_takes_the_type_of_the_column() {
     let values = [0.1f32, 0.2];
-    let column = Column::floats(Floats::F32(Strided::from_slice(&values)), Marking::Never)
-        .expect("an unmarked column");
+    let column =
+        Column::numbers(Strided::from_slice(&values), Marking::Never).expect("an unmarked column");
     // The literal 0.1 rounds to the `f32` nearest to it, which is the value of
     // the first row.
     assert_eq!(
@@ -87,8 +85,8 @@ fn a_float_literal_takes_the_type_of_the_column() {
 #[test]
 fn a_nan_is_no_value() {
     let values = [f64::NAN, 1.0];
-    let column = Column::floats(Floats::F64(Strided::from_slice(&values)), Marking::Never)
-        .expect("an unmarked column");
+    let column =
+        Column::numbers(Strided::from_slice(&values), Marking::Never).expect("an unmarked column");
     // `!=` holds for a NaN in IEEE 754, and the rule still does not match the
     // first row, because a NaN is a null and the comparison is unknown.
     assert_eq!(
@@ -163,9 +161,8 @@ fn a_utf8_text_equals_its_utf32_cells() {
 fn a_signed_and_an_unsigned_int_compare_exactly() {
     let signed = [-1i8, 127];
     let unsigned = [255u8, 127];
-    let a = Column::ints(Ints::I8(Strided::from_slice(&signed)), Marking::Never).expect("unmarked");
-    let b =
-        Column::ints(Ints::U8(Strided::from_slice(&unsigned)), Marking::Never).expect("unmarked");
+    let a = Column::numbers(Strided::from_slice(&signed), Marking::Never).expect("unmarked");
+    let b = Column::numbers(Strided::from_slice(&unsigned), Marking::Never).expect("unmarked");
     // As `i8`, 255 would read as -1, and as `u8`, -1 would read as 255.
     assert_eq!(
         outcomes_of_pair(a_with_b(Expr::Eq), a, b),
@@ -183,7 +180,7 @@ fn a_strided_column_over_three_chunks_compares_every_row() {
     // SAFETY: the pointer is the vector's, the stride is two `i64`, and 5000
     // rows two values apart lie inside the 10000 values.
     let every_second = unsafe { Strided::from_raw(values.as_ptr(), 2 * size_of::<i64>(), 5000) };
-    let column = Column::ints(Ints::I64(every_second), Marking::Never).expect("an unmarked column");
+    let column = Column::numbers(every_second, Marking::Never).expect("an unmarked column");
     let got = outcomes(
         Expr::Ge(Box::new(x()), Box::new(Expr::Int(6000))),
         Some(column),
@@ -206,7 +203,7 @@ fn a_batch_of_another_type_is_refused() {
     let bools = [1u8];
     let bound = program
         .bind(&[Some(
-            Column::ints(Ints::I32(Strided::from_slice(&ints)), Marking::Never).expect("unmarked"),
+            Column::numbers(Strided::from_slice(&ints), Marking::Never).expect("unmarked"),
         )])
         .expect("one column per field");
     let other = Column::booleans(Booleans::Bytes(Strided::from_slice(&bools)), Marking::Never)

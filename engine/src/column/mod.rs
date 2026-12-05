@@ -71,30 +71,19 @@ pub struct Column<'a> {
 }
 
 impl<'a> Column<'a> {
-    /// A column of ints. Fails when the marking covers another number of rows
-    /// than `values`.
+    /// A column of numbers of any number type. Fails when the marking covers
+    /// another number of rows than `values`.
     ///
     /// # Errors
     ///
     /// `Mismatch` with both numbers of rows.
-    pub fn ints(values: Ints<'a>, marking: Marking<'a>) -> Result<Self, Mismatch> {
+    pub fn numbers<T: Number>(
+        values: Strided<'a, T>,
+        marking: Marking<'a>,
+    ) -> Result<Self, Mismatch> {
         let rows = matched(values.len(), marking.rows())?;
         Ok(Self {
-            kind: Kind::Ints(values, marking),
-            rows,
-        })
-    }
-
-    /// A column of floats. Fails when the marking covers another number of
-    /// rows than `values`.
-    ///
-    /// # Errors
-    ///
-    /// `Mismatch` with both numbers of rows.
-    pub fn floats(values: Floats<'a>, marking: Marking<'a>) -> Result<Self, Mismatch> {
-        let rows = matched(values.len(), marking.rows())?;
-        Ok(Self {
-            kind: Kind::Floats(values, marking),
+            kind: T::wrap(values, marking),
             rows,
         })
     }
@@ -261,9 +250,12 @@ pub(crate) fn clear_nan_at<I: Instructions, T: Float>(
 ) {
     let mut not_nan = [0; CHUNK_WORDS];
     // A method of the public trait `Float` cannot name the crate-private
-    // trait `Instructions`. So this function picks the NaN test of each float
-    // type from its case of `Floats`.
-    match T::to_floats(values) {
+    // trait `Instructions`. So this function wraps the run in its case of
+    // `Floats` and picks the NaN test of each float type from that case.
+    let Kind::Floats(floats, _) = T::wrap(values, Marking::Never) else {
+        unreachable!("`Float` holds only `f16`, `f32` and `f64`, which wrap into `Floats`")
+    };
+    match floats {
         Floats::F16(v) => {
             // `NotNan` tests an `f16` through its bits, so the run is read
             // as `u16`.

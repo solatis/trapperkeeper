@@ -12,7 +12,7 @@ use std::simd::Simd;
 use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::{SimdFloat, SimdInt, SimdUint};
 
-use super::Kind;
+use super::{Kind, Marking};
 
 /// Values of one fixed-width type in a source's memory. The values lie
 /// `stride` bytes apart, and the run borrows the memory for `'a`.
@@ -291,7 +291,7 @@ impl Booleans<'_> {
 pub(super) mod sealed {
     use std::simd::{Simd, SimdCast, SimdElement};
 
-    use super::super::Kind;
+    use super::super::{Kind, Marking};
     use super::Strided;
 
     /// The part of `Number` that only this crate can see. Other crates can
@@ -317,6 +317,10 @@ pub(super) mod sealed {
         /// Returns the values of a column when the column holds this type,
         /// and `None` otherwise.
         fn values<'a>(kind: &Kind<'a>) -> Option<Strided<'a, Self>>;
+
+        /// Wraps a run of values of this type in its case of `Ints` or
+        /// `Floats`, with `marking`.
+        fn wrap<'a>(values: Strided<'a, Self>, marking: Marking<'a>) -> Kind<'a>;
 
         /// Compares 64 pairs at once and returns one bit per pair, set where
         /// `left < right`. Pair `i` is bit `i`.
@@ -357,6 +361,10 @@ macro_rules! number {
                     Kind::$kind($kind::$variant(v), _) => Some(*v),
                     _ => None,
                 }
+            }
+
+            fn wrap<'a>(values: Strided<'a, Self>, marking: Marking<'a>) -> Kind<'a> {
+                Kind::$kind($kind::$variant(values), marking)
             }
 
             #[inline(always)]

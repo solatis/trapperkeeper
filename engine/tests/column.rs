@@ -18,9 +18,9 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use trapperkeeper_engine::column::{
-    AnyOffsets, AnySized, Bits, CHUNK_ROWS, CHUNK_WORDS, Column, Fixed, Float, Floats, Ints, Kind,
-    List, Lists, Marking, Mismatch, Offsets, PerRecord, Present, Scalar, Shape, SizedLists,
-    Strided, Text, Texts, Utf8, clear_nan, present_all, present_from_bits, present_from_mask,
+    AnyOffsets, AnySized, Bits, CHUNK_ROWS, CHUNK_WORDS, Column, Fixed, Float, Floats, Kind, List,
+    Lists, Marking, Mismatch, Offsets, PerRecord, Present, Scalar, Shape, SizedLists, Strided,
+    Text, Texts, Utf8, clear_nan, present_all, present_from_bits, present_from_mask,
 };
 
 /// The bitmap of a chunk of `values` after its marking `present`, with the rows
@@ -167,12 +167,12 @@ proptest! {
     fn a_marking_of_another_length_is_refused(values in 0usize..100, marking in 0usize..100) {
         let xs = vec![0i32; values];
         let mask = vec![0u8; marking];
-        let ints = Ints::I32(Strided::from_slice(&xs));
-        let column = Column::ints(ints, Marking::ByteMask(Strided::from_slice(&mask)));
+        let ints = Strided::from_slice(&xs);
+        let column = Column::numbers(ints, Marking::ByteMask(Strided::from_slice(&mask)));
         let expected = if values == marking { Ok(values) } else { Err(Mismatch { values, marking }) };
         prop_assert_eq!(column.map(|c| c.rows()), expected);
         // `Never` covers any number of rows.
-        prop_assert_eq!(Column::ints(ints, Marking::Never).map(|c| c.rows()), Ok(values));
+        prop_assert_eq!(Column::numbers(ints, Marking::Never).map(|c| c.rows()), Ok(values));
     }
 
     /// The bitmap of a chunk from a source bitmap has a bit per row of the
@@ -347,7 +347,7 @@ proptest! {
     #[test]
     fn offset_lists_read_back_their_elements(lists in lists()) {
         let (values, ends) = flatten(&lists);
-        let elements = Column::ints(Ints::I64(Strided::from_slice(&values)), Marking::Never)
+        let elements = Column::numbers(Strided::from_slice(&values), Marking::Never)
             .expect("`Never` fits any column");
         let (i32s, i64s) = (offsets_of::<i32>(&ends), offsets_of::<i64>(&ends));
         let (u32s, u64s) = (offsets_of::<u32>(&ends), offsets_of::<u64>(&ends));
@@ -388,7 +388,7 @@ proptest! {
         // there is no record.
         let end = len.checked_sub(1).map_or(0, |last| last * step + size);
         let values = (0..i64::try_from(end).expect("a small count")).collect::<Vec<_>>();
-        let elements = Column::ints(Ints::I64(Strided::from_slice(&values)), Marking::Never)
+        let elements = Column::numbers(Strided::from_slice(&values), Marking::Never)
             .expect("`Never` fits any column");
         let layout = Fixed::new(size, step, len, &elements).expect("the elements hold every record");
         let expected = (0..len).map(|i| values[i * step..i * step + size].to_vec()).collect::<Vec<_>>();
@@ -397,7 +397,7 @@ proptest! {
         // record is refused. The case is skipped when that end is below
         // `short`.
         if let Some(cut) = end.checked_sub(short) {
-            let fewer = Column::ints(Ints::I64(Strided::from_slice(&values[..cut])), Marking::Never)
+            let fewer = Column::numbers(Strided::from_slice(&values[..cut]), Marking::Never)
                 .expect("`Never` fits any column");
             prop_assert!(Fixed::new(size, step, len, &fewer).is_none());
         }
@@ -434,7 +434,7 @@ proptest! {
                 // values in bytes, and the count is the number of `step`-th
                 // values that the vector holds.
                 let run = unsafe { Strided::from_raw(xs.as_ptr(), step * size_of::<f32>(), values.len()) };
-                Column::floats(Floats::F32(run), Marking::ByteMask(Strided::from_slice(mask)))
+                Column::numbers(run, Marking::ByteMask(Strided::from_slice(mask)))
                     .expect("the mask has a byte per value")
             })
             .collect::<Vec<_>>();
@@ -453,7 +453,7 @@ proptest! {
         if !records.is_empty() {
             let at = mixed_at.index(records.len());
             let mut mixed = records.clone();
-            mixed[at] = Column::ints(Ints::I64(Strided::from_slice(&[])), Marking::Never).expect("`Never` fits any column");
+            mixed[at] = Column::numbers(Strided::<i64>::from_slice(&[]), Marking::Never).expect("`Never` fits any column");
             prop_assert_eq!(PerRecord::new(&mixed, shape).err(), Some(at));
         }
         let column = Column::list(List::PerRecord(layout), Marking::Never).expect("`Never` fits any column");
@@ -466,7 +466,7 @@ proptest! {
     #[test]
     fn sized_lists_read_back_their_elements(lists in lists()) {
         let (values, ends) = flatten(&lists);
-        let elements = Column::ints(Ints::I64(Strided::from_slice(&values)), Marking::Never)
+        let elements = Column::numbers(Strided::from_slice(&values), Marking::Never)
             .expect("`Never` fits any column");
         // The records name the lists from the last to the first, so their
         // offsets fall, and the last list is named twice, so two records
@@ -517,7 +517,7 @@ proptest! {
         let (values, inner_ends) = flatten(&inner);
 
         // 2. build from the inside out
-        let ints = Column::ints(Ints::I64(Strided::from_slice(&values)), Marking::Never)
+        let ints = Column::numbers(Strided::from_slice(&values), Marking::Never)
             .expect("`Never` fits any column");
         let (inner_offsets, outer_offsets) = (offsets_of::<i64>(&inner_ends), offsets_of::<i64>(&outer_ends));
         // SAFETY: `flatten` gives the offsets in order, starting at 0 and
@@ -569,7 +569,7 @@ proptest! {
                     .iter()
                     .zip(record_masks)
                     .map(|((xs, _), mask)| {
-                        Column::floats(Floats::F32(Strided::from_slice(xs)), Marking::ByteMask(Strided::from_slice(mask)))
+                        Column::numbers(Strided::from_slice(xs), Marking::ByteMask(Strided::from_slice(mask)))
                             .expect("the mask has a byte per value")
                     })
                     .collect::<Vec<_>>()

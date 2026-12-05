@@ -10,8 +10,8 @@
 #![allow(dead_code)]
 
 use trapperkeeper_engine::column::{
-    AnyOffsets, AnySized, Bits, Booleans, Column, Fixed, Floats, Ints, List, Marking, Offsets,
-    PerRecord, Scalar, Shape, SizedLists, Strided, Text, Utf8,
+    AnyOffsets, AnySized, Bits, Booleans, Column, Fixed, List, Marking, Offsets, PerRecord, Scalar,
+    Shape, SizedLists, Strided, Text, Utf8,
 };
 use trapperkeeper_engine::exec::{BindError, Bound, Outcomes, SchemaMismatch};
 use trapperkeeper_engine::plan::Program;
@@ -255,10 +255,8 @@ impl ListValues {
     pub fn elements(&self, range: std::ops::Range<usize>) -> Column<'_> {
         let marking = Marking::ByteMask(Strided::from_slice(&self.mask[range.clone()]));
         let column = match &self.elements {
-            Elements::Ints(v) => Column::ints(Ints::I64(Strided::from_slice(&v[range])), marking),
-            Elements::Floats(v) => {
-                Column::floats(Floats::F64(Strided::from_slice(&v[range])), marking)
-            }
+            Elements::Ints(v) => Column::numbers(Strided::from_slice(&v[range]), marking),
+            Elements::Floats(v) => Column::numbers(Strided::from_slice(&v[range]), marking),
             Elements::Bools(v) => {
                 Column::booleans(Booleans::Bytes(Strided::from_slice(&v[range])), marking)
             }
@@ -522,17 +520,17 @@ impl Field {
         };
         let s = self.step;
         let column = match &self.values {
-            Values::I8(v) => Column::ints(Ints::I8(strided(v, s, rows)), marking),
-            Values::I16(v) => Column::ints(Ints::I16(strided(v, s, rows)), marking),
-            Values::I32(v) => Column::ints(Ints::I32(strided(v, s, rows)), marking),
-            Values::I64(v) => Column::ints(Ints::I64(strided(v, s, rows)), marking),
-            Values::U8(v) => Column::ints(Ints::U8(strided(v, s, rows)), marking),
-            Values::U16(v) => Column::ints(Ints::U16(strided(v, s, rows)), marking),
-            Values::U32(v) => Column::ints(Ints::U32(strided(v, s, rows)), marking),
-            Values::U64(v) => Column::ints(Ints::U64(strided(v, s, rows)), marking),
-            Values::F16(v) => Column::floats(Floats::F16(strided(v, s, rows)), marking),
-            Values::F32(v) => Column::floats(Floats::F32(strided(v, s, rows)), marking),
-            Values::F64(v) => Column::floats(Floats::F64(strided(v, s, rows)), marking),
+            Values::I8(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::I16(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::I32(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::I64(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::U8(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::U16(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::U32(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::U64(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::F16(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::F32(v) => Column::numbers(strided(v, s, rows), marking),
+            Values::F64(v) => Column::numbers(strided(v, s, rows), marking),
             Values::BoolBytes(v) => Column::booleans(Booleans::Bytes(strided(v, s, rows)), marking),
             // A bit-packed column has one bit per record and no stride, and its
             // bits start at bit 0, as `bool_columns` and the generator `values`

@@ -12,7 +12,7 @@ use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::SimdFloat;
 use std::simd::{Simd, SimdElement};
 
-use super::values::{Bits, Floats, Number, Strided};
+use super::values::{Bits, Number, Strided};
 
 /// Rows in one chunk, at most. The executor works on a column in chunks of
 /// this size, which ADR-0035 sets. No measurement has fixed the number yet.
@@ -387,14 +387,9 @@ impl Test<Strided<'_, u16>> for NotNan {
 }
 
 mod sealed {
-    use super::{Floats, Strided};
-
-    /// The part of `Float` that only this crate can see. Other crates can
-    /// use `Float` but cannot implement it for their own types.
-    pub trait Sealed: Copy + Sized {
-        /// Wraps a run of this type in its case of `Floats`.
-        fn to_floats(values: Strided<'_, Self>) -> Floats<'_>;
-    }
+    /// Seals `Float`, so that other crates can use it but cannot implement
+    /// it for their own types.
+    pub trait Sealed {}
 }
 
 /// A float type that a column can hold: `f16`, `f32` or `f64`.
@@ -402,23 +397,9 @@ mod sealed {
 // exist for these three (ADR-0036).
 pub trait Float: Number + sealed::Sealed {}
 
-impl sealed::Sealed for f16 {
-    fn to_floats(values: Strided<'_, Self>) -> Floats<'_> {
-        Floats::F16(values)
-    }
-}
-
-impl sealed::Sealed for f32 {
-    fn to_floats(values: Strided<'_, Self>) -> Floats<'_> {
-        Floats::F32(values)
-    }
-}
-
-impl sealed::Sealed for f64 {
-    fn to_floats(values: Strided<'_, Self>) -> Floats<'_> {
-        Floats::F64(values)
-    }
-}
+impl sealed::Sealed for f16 {}
+impl sealed::Sealed for f32 {}
+impl sealed::Sealed for f64 {}
 
 impl Float for f16 {}
 impl Float for f32 {}
