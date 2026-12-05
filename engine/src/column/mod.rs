@@ -71,8 +71,8 @@ pub struct Column<'a> {
 }
 
 impl<'a> Column<'a> {
-    /// A column of numbers of any number type. Fails when the marking covers
-    /// another number of rows than `values`.
+    /// Builds a column of numbers of any number type. Fails when the marking
+    /// covers another number of rows than `values`.
     ///
     /// # Errors
     ///
