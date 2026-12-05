@@ -52,9 +52,8 @@ The call for one record runs a batch of one and returns the batch's result
 type (`adr/0037`). Each step of the interpreter costs the same small amount
 per call, whatever the number of rows, so one row pays that cost for each
 step (`adr/0035`). The JIT that ADR-0035 rejected ran 4 to 8 times faster than
-the interpreter on one row. Whether one
-record gets a path that avoids that cost is open. Decide it from measurements
-on the CI targets.
+the interpreter on one row. Whether one record gets a path that avoids that
+cost is open. Decide it from measurements on the CI targets.
 
 ## Host engines: Polars and Spark
 
