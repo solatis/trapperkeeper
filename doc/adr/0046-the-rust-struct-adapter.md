@@ -33,7 +33,8 @@ type `T`", and a reader compiled once per type reads the field as itself.
 
 The contract requires every listed field to be aligned for its type, because
 the engine requires every value to be aligned (`adr/0036`). A
-`#[repr(packed)]` struct therefore cannot implement the trait. A debug build
+`#[repr(packed)]` struct can therefore implement the trait only when each
+field it lists has an alignment of 1. A debug build
 checks, for each field that the rules read, that the field lies inside the
 struct and that its offset and the struct's alignment suit its type. A wrong
 offset that stays aligned passes every check of `Strided::from_raw`, which
