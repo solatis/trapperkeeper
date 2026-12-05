@@ -61,9 +61,12 @@ executor knows no rule text.
   `conformance/`, which pin what the executor gives for each kind of
   expression, and `--test evaluation` runs the tests that a fixture cannot
   express and the property tests of the executor.
-- A new number type needs a variant of `Ints` or `Floats` and a line in
-  `number_types!` in `src/lib.rs`. `numbers!` in `src/column/values.rs` writes
-  from that line the type's `Number` impl, its `NumberType` variant and its
-  arm in `with_int!`, `with_float!` and `with_number!`, so the comparisons of
-  `bind.rs` cover the type with no change there. The Rust SDK writes its
-  impls for the type from the same line.
+- A new number type needs a variant of `Ints` or `Floats`, its arm in
+  `Ints::len` or `Floats::len`, and a line in `number_types!` in `src/lib.rs`.
+  A new float type also needs its arms in `Column::present` and `clear_nan_at`
+  in `src/column/mod.rs` and an impl of `Float` in `src/column/marking.rs`.
+  `numbers!` in `src/column/values.rs` writes from the line the type's
+  `Number` impl, its `NumberType` variant and its arm in `with_int!`,
+  `with_float!` and `with_number!`, so the comparisons of `bind.rs` cover the
+  type with no change there. The Rust SDK writes its impls for the type from
+  the same line, and `sdk/rust/AGENTS.md` says what its tests need.
