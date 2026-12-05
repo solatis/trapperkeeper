@@ -394,12 +394,12 @@ macro_rules! number {
     };
 }
 
-// Writes every piece of code that must name each number type, from the list
-// that `number_types!` hands over, so a new type is one line in that list and
-// a variant of `Ints` or `Floats`. It writes the impls of `Number`, the enum
-// `NumberType`, and the macros `with_int!`, `with_float!` and
-// `with_number!`. The macros written here use the list's leading `$` token as
-// `$d` for their own variables.
+// Writes the impls of `Number`, the enum `NumberType`, and the macros
+// `with_int!`, `with_float!` and `with_number!` from the list that
+// `number_types!` hands over. The hand-written matches over `Ints` and
+// `Floats`, such as `Ints::len`, name each type themselves, and
+// `src/exec/AGENTS.md` lists them. The macros written here use the list's
+// leading `$` token as `$d` for their own variables.
 macro_rules! numbers {
     (
         ($d:tt)
@@ -495,6 +495,7 @@ macro_rules! numbers {
     };
 }
 
-// The variant of `Ints` or `Floats` that holds a column of a number type has
-// the name of its `NumberType`.
+// `numbers!` names both the variant of `Ints` or `Floats` and the variant of
+// `NumberType` after the case name of an entry, such as `I8`, so an entry
+// whose case name has no variant in `Ints` or `Floats` does not compile.
 crate::number_types!(numbers);
