@@ -70,8 +70,8 @@ along the path. The adapter walks the rule set's field tree from its root
 beside the struct's list of fields, so a shared prefix such as `user` in
 `user.name` and `user.age` is looked up once (`adr/0035`). The walk gives the
 offset and the type of each field that the rules read, once per struct type.
-The adapter keeps these places under the struct's type, so the places of one
-struct type cannot read a slice of another.
+The adapter keeps these offsets and types under the struct's type, so the
+offsets found for one struct type cannot read a slice of another.
 
 A rule that reads a nested struct itself as a value is refused, with the path
 in the error, because the engine has no column type for an object (owner,
@@ -101,7 +101,8 @@ of every record per batch (owner, 2026-12-05).
 
 We rejected keys that are always the Rust field names (owner, 2026-12-05).
 
-We rejected an enum with one case per leaf type and a macro that turns each
+We rejected an enum with one case per leaf type, the type of a field with no
+fields of its own, and a macro that turns each
 case into its Rust type. Code that reads numbers would then compile once for
 each case, also for the text types, and it does not compile for a text type.
 So each use would need a match of its own over the cases.
