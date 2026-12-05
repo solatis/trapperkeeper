@@ -344,7 +344,7 @@ pub(super) mod sealed {
 /// A number type that a column can hold: one of the eight int types, `f16`,
 /// `f32` or `f64`.
 // Other crates cannot add a number type, because the engine's loops only
-// exist for the types in the list of `numbers!` below (ADR-0036).
+// exist for the types in the list of `number_types!` (ADR-0036).
 pub trait Number: sealed::Number {}
 
 // Writes the impl of `Number` for one number type. `$kind::$variant` names
@@ -394,18 +394,15 @@ macro_rules! number {
     };
 }
 
-// Writes every piece of code that must name each number type, from the one
-// list below, so a new type is one line in that list and a variant of
-// `Ints` or `Floats`. It writes the impls of `Number`, the enum
+// Writes every piece of code that must name each number type, from the list
+// that `number_types!` hands over, so a new type is one line in that list and
+// a variant of `Ints` or `Floats`. It writes the impls of `Number`, the enum
 // `NumberType`, and the macros `with_int!`, `with_float!` and
-// `with_number!`.
-//
-// The list starts with a `$` token, used below as `$d`. The macros written
-// here need `$` for their own variables, and a `$` typed directly in this
-// body would refer to the variables of `numbers!` instead.
+// `with_number!`. The macros written here use the list's leading `$` token as
+// `$d` for their own variables.
 macro_rules! numbers {
     (
-        $d:tt
+        ($d:tt)
         ints { $($it:ty => $iv:ident, $signed:expr;)* }
         floats { $($ft:ty => $fv:ident;)* }
     ) => {
@@ -498,24 +495,6 @@ macro_rules! numbers {
     };
 }
 
-// The number types that a column can hold. Each int type says whether it is
-// signed. The variant of `Ints` or `Floats` that holds a column of the type
-// has the name of its `NumberType`.
-numbers! {
-    $
-    ints {
-        i8 => I8, true;
-        i16 => I16, true;
-        i32 => I32, true;
-        i64 => I64, true;
-        u8 => U8, false;
-        u16 => U16, false;
-        u32 => U32, false;
-        u64 => U64, false;
-    }
-    floats {
-        f16 => F16;
-        f32 => F32;
-        f64 => F64;
-    }
-}
+// The variant of `Ints` or `Floats` that holds a column of a number type has
+// the name of its `NumberType`.
+crate::number_types!(numbers);

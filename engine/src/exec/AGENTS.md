@@ -61,8 +61,8 @@ executor knows no rule text.
   `conformance/`, which pin what the executor gives for each kind of
   expression, and `--test evaluation` runs the tests that a fixture cannot
   express and the property tests of the executor.
-- A new number type needs a variant of `Ints` or `Floats` and a line in the
-  list of `numbers!` in `src/column/values.rs`. The list writes the type's
-  `Number` impl, its `NumberType` variant and its arm in `with_int!`,
-  `with_float!` and `with_number!`, so the comparisons of `bind.rs` cover the
-  type with no change there.
+- A new number type needs a variant of `Ints` or `Floats` and a line in
+  `number_types!` in `src/lib.rs`. `numbers!` in `src/column/values.rs` writes
+  from that line the type's `Number` impl, its `NumberType` variant and its
+  arm in `with_int!`, `with_float!` and `with_number!`, so the comparisons of
+  `bind.rs` cover the type with no change there.
