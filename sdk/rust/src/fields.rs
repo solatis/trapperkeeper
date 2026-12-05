@@ -7,8 +7,9 @@
 
 use crate::leaf::{Footprint, InPlaceValue, Leaf, LeafValue, NullableLeaf};
 
-/// How a field holds its leaf value, a value with no fields of its own, such
-/// as a number or a text: plain, as an `Option`, or as a `Nullable`.
+/// How a field holds its leaf value: plain, as an `Option`, or as a
+/// `Nullable`. A leaf value has no fields of its own, such as a number or a
+/// text.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Value {
     Plain(Leaf),
