@@ -494,6 +494,8 @@ proptest! {
         // 3. compare each column and each slice of one with the records
         for (row, record) in records.iter().enumerate() {
             let one = StructBatch::read(&places, std::slice::from_ref(record));
+            // The paths and both lists of columns follow the field numbers, so
+            // the zip pairs each path with its own columns.
             let fields = program.fields().paths().iter().zip(columns.iter().zip(one.columns()));
             for (field, (column, single)) in fields {
                 let name = VALUE_PATHS.iter().find(|p| path(p) == *field).expect("every field is a value field");
