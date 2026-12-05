@@ -1,10 +1,11 @@
-//! The tests of the adapter over `TestRecord`, a struct with a field of each
-//! leaf type (a type with no fields of its own), plain and as `Option`, a `Nullable` of each number and boolean
-//! type, a field whose key differs from its Rust name, and a struct nested two
-//! deep. The rule sets come from the engine's `parse` and `plan`.
+//! The tests of the adapter over `TestRecord`. A leaf type is the type of a
+//! field with no fields of its own. `TestRecord` has a field of each leaf
+//! type, plain and as `Option`, a `Nullable` of each number and boolean type,
+//! a field whose key differs from its Rust name, and a struct nested two deep.
+//! The rule sets come from the engine's `parse` and `plan`.
 //!
-//! The property test compares each column with the values of its records'
-//! fields, so a wrong offset shows at its field and its record.
+//! The property test compares each column with the values of the fields of
+//! its records, so a wrong offset shows at its field and its record.
 
 use std::collections::BTreeMap;
 use std::mem::{offset_of, size_of};
@@ -32,8 +33,7 @@ pub(crate) struct Drawn {
     texts: Vec<String>,
 }
 
-/// More words and flags than `TestRecord` has fields, and more texts than it
-/// has text fields.
+/// More words and flags than `TestRecord` has fields.
 const DRAWS: usize = 64;
 
 /// Draws the values of one record.
@@ -567,7 +567,10 @@ fn a_path_the_struct_lacks_has_no_place() {
     }
 }
 
-/// A struct of two `u32`, whose impl lists the key `a` for both.
+/// An array of two `u32`, whose impl lists the key `a` for both. `Fields`
+/// takes any type, so an array stands in for a struct here and below. A
+/// struct would hold a field that no code reads, which the lint for dead code
+/// refuses.
 type TwoKeysAlike = [u32; 2];
 
 // SAFETY: each listed `u32` lies inside the array at an aligned offset.
@@ -588,9 +591,7 @@ fn the_first_of_two_fields_with_one_key_wins() {
     assert_eq!(offset, Some(0));
 }
 
-/// An array of 8 bytes. `Fields` takes any type, so an array stands in for a
-/// struct. A struct here would hold a field that no code reads, which the
-/// lint for dead code refuses.
+/// An array of 8 bytes.
 type EightBytes = [u64; 1];
 
 // SAFETY: none. The impl lists a `u64` at offset 8 of an 8-byte struct to
@@ -616,8 +617,8 @@ unsafe impl Fields for SixteenBytes {
 
 /// Returns whether `find` panics on the fields of `S` that the rule `text`
 /// reads. `find` holds each placed field against `size_of::<S>()`. Each impl
-/// that the tests pass here lists one field, which the rule reads, so that
-/// check is the one place where `find` can panic.
+/// that the tests pass here lists one field, which the rule reads, so only
+/// that check can make `find` panic.
 #[cfg(debug_assertions)]
 fn find_panics<S: Fields>(text: &str) -> bool {
     let program = program(&[text]);
