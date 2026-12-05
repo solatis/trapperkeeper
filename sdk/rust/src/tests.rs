@@ -1,5 +1,5 @@
 //! The tests of the adapter over `TestRecord`, a struct with a field of each
-//! leaf type, plain and as `Option`, a `Nullable` of each number and boolean
+//! leaf type (a type with no fields of its own), plain and as `Option`, a `Nullable` of each number and boolean
 //! type, a field whose key differs from its Rust name, and a struct nested two
 //! deep. The rule sets come from the engine's `parse` and `plan`.
 //!
@@ -21,8 +21,10 @@ use crate::fields::{Fields, StructField};
 use crate::layout::{FieldPlaces, StructValue};
 use crate::leaf::{InPlaceValue, Nullable};
 
-/// The values drawn for one record. Each field takes the next word, the next
-/// flag or the next text, in the order of the fields.
+/// The values drawn for one record. The fields take them in their order: a
+/// number takes the next word, a boolean the next flag and a text the next
+/// text. An `Option` or a `Nullable` field first takes a flag, which says
+/// whether it holds a value.
 #[derive(Debug, Clone)]
 pub(crate) struct Drawn {
     words: Vec<u64>,
@@ -39,6 +41,7 @@ fn drawn() -> impl Strategy<Value = Drawn> {
     (
         vec(any::<u64>(), DRAWS),
         vec(any::<bool>(), DRAWS),
+        // One text for each of `p_string`, `o_string`, `p_str` and `o_str`.
         vec(any::<String>(), 4),
     )
         .prop_map(|(words, flags, texts)| Drawn {
@@ -89,7 +92,8 @@ pub(crate) enum Cell<'a> {
     Text(&'a str),
 }
 
-/// A field type that the test draws and compares.
+/// A field type that the test draws and compares. `'a` is the lifetime of the
+/// drawn values, which a `&str` field borrows.
 pub(crate) trait TestValue<'a>: Sized {
     fn draw(d: &mut Draw<'a>) -> Self;
     fn cell(&self) -> Cell<'_>;
@@ -190,6 +194,8 @@ impl<'a, T: TestValue<'a>> TestValue<'a> for Option<T> {
     }
 }
 
+// `cell` takes the value that `get` returns by itself, a local of its own, so
+// `T` must give a cell for the lifetime of that local, whatever it is.
 impl<'a, T: InPlaceValue + for<'b> TestValue<'b>> TestValue<'a> for Nullable<T> {
     fn draw(d: &mut Draw<'a>) -> Self {
         // The value is drawn also for a missing one, as for an `Option`.
@@ -223,6 +229,8 @@ fn read_back<'c>(column: &Column<'c>, row: usize) -> Cell<'c> {
     | Kind::Booleans(_, marking)
     | Kind::Text(_, marking)
     | Kind::List(_, marking)) = column.kind();
+    // A bitmap marks a present row with a set bit, and a byte mask marks a
+    // missing row with a byte that is not zero.
     let missing = match marking {
         Marking::Never => false,
         Marking::Bitmap(bits) => !bits.get(row),
@@ -251,6 +259,8 @@ fn read_back<'c>(column: &Column<'c>, row: usize) -> Cell<'c> {
         Kind::Text(Text::Pieces(pieces), _) => {
             Cell::Text(std::str::from_utf8(Texts::get(pieces, row)).expect("a piece holds UTF-8"))
         }
+        // The adapter builds booleans of one byte each and texts as pieces,
+        // and no bit-packed booleans, other text layouts or lists.
         _ => panic!("the adapter builds no column of this layout"),
     }
 }
@@ -259,6 +269,7 @@ fn read_back<'c>(column: &Column<'c>, row: usize) -> Cell<'c> {
 /// parent `Inner`.
 #[repr(C)]
 pub(crate) struct Deep {
+    // `flag` puts `x` at an offset other than 0, and no rule reads it.
     pub(crate) flag: u8,
     pub(crate) x: u32,
 }
@@ -272,6 +283,7 @@ unsafe impl Fields for Deep {
 /// The struct nested in `TestRecord`, at an offset other than 0.
 #[repr(C)]
 pub(crate) struct Inner {
+    // `flag` puts `deep` at an offset other than 0, and no rule reads it.
     pub(crate) flag: u8,
     pub(crate) deep: Deep,
 }
@@ -341,8 +353,8 @@ macro_rules! test_record {
             ];
         }
 
-        /// The path of each field of `TestRecord` that holds a leaf value,
-        /// with dots between its keys.
+        /// The path of each leaf field that the `Fields` impl of `TestRecord`
+        /// lists, with dots between its keys.
         pub(crate) const VALUE_PATHS: &[&str] = &[
             "tag",
             "inner.deep.x",
@@ -353,8 +365,9 @@ macro_rules! test_record {
         /// Builds a record from the values of `drawn`.
         fn build<$lt>(drawn: &$lt Drawn) -> TestRecord<$lt> {
             let d = &mut Draw::new(drawn);
-            // A struct literal evaluates its fields in the order written, so
-            // each field takes the same drawn values on every run.
+            // A struct literal evaluates its fields in the order written,
+            // which is the order that `Drawn` describes. So the draw that a
+            // failing run prints builds the same record again.
             TestRecord {
                 tag: TestValue::draw(d),
                 inner: build_inner(d),
@@ -404,8 +417,8 @@ test_record! {
     &'a str => p_str, o_str;
 }
 
-/// Plans one rule per text and returns the program. Each rule's id comes from
-/// its index.
+/// Plans one rule per text and returns the program. Each rule's id is its
+/// index plus 1.
 fn program(texts: &[&str]) -> Program {
     let rules = texts
         .iter()
@@ -461,8 +474,8 @@ proptest! {
         // back.
         //
         // 1. It builds the records from the drawn values.
-        // 2. It plans a rule set that reads every value field, finds the
-        //    places and builds the batch.
+        // 2. It plans a rule set that reads every value field, finds where
+        //    each field lies in the struct and builds the batch.
         // 3. It reads each column at each record and compares it with the
         //    record's own field.
 
@@ -486,8 +499,9 @@ proptest! {
 }
 
 /// An empty slice gives a batch of zero rows, with a column of zero rows for
-/// each field. An empty slice has a dangling address, which the reads in
-/// place must not move past.
+/// each field. An empty slice has a dangling address, and in a debug build
+/// `Strided::from_raw` asserts that the address that each read in place gets
+/// from it stays aligned.
 #[test]
 fn an_empty_slice_has_columns_of_no_rows() {
     let program = every_value_field();
@@ -515,7 +529,10 @@ fn a_path_to_a_nested_struct_is_refused() {
 }
 
 /// A key the struct lacks, an index segment and a path past a leaf each get
-/// no place, and the field beside them keeps its place.
+/// no place, and the field beside them keeps its place. Such a field reads as
+/// missing, as a record without the field reads in a source whose schema
+/// varies. A nested struct read as a value is refused instead, because the
+/// engine has no column for a struct.
 #[test]
 fn a_path_the_struct_lacks_has_no_place() {
     let cases = [
@@ -573,7 +590,8 @@ fn the_first_of_two_fields_with_one_key_wins() {
     assert_eq!(offset, Some(0));
 }
 
-/// A struct of 8 bytes.
+/// An array of 8 bytes. `Fields` takes any type, so an array stands in for a
+/// struct, and no field of a struct goes unread.
 type EightBytes = [u64; 1];
 
 // SAFETY: none. The impl lists a `u64` at offset 8 of an 8-byte struct to
@@ -583,12 +601,12 @@ unsafe impl Fields for EightBytes {
     const FIELDS: &'static [StructField] = &[StructField::plain::<u64>("a", 8)];
 }
 
-/// A struct of 16 bytes.
+/// An array of 16 bytes, which stands in for a struct.
 type SixteenBytes = [u64; 2];
 
-// SAFETY: none. The nested `x` fits a nested struct of 16 bytes at its own
-// offset 8, but the nested struct lies at offset 8 too, so `x` ends at byte
-// 24 of a 16-byte struct. `find` reads no memory.
+// SAFETY: none. The nested struct lies at offset 8, and its `x` lies at offset
+// 8 inside it, so `x` covers bytes 16 to 24 of a 16-byte array. `find` reads
+// no memory.
 unsafe impl Fields for SixteenBytes {
     const FIELDS: &'static [StructField] = &[StructField::nested(
         "n",
@@ -598,7 +616,9 @@ unsafe impl Fields for SixteenBytes {
 }
 
 /// Returns whether `find` panics on the fields of `S` that the rule `text`
-/// reads.
+/// reads. `find` holds each placed field against `size_of::<S>()`. Each impl
+/// that the tests pass here lists one field, which the rule reads, so that
+/// check is the one place where `find` can panic.
 #[cfg(debug_assertions)]
 fn find_panics<S: Fields>(text: &str) -> bool {
     let program = program(&[text]);
@@ -611,7 +631,9 @@ fn find_panics<S: Fields>(text: &str) -> bool {
 }
 
 /// `find` checks each placed field at its offset from the start of the outer
-/// struct.
+/// struct. The property test runs the same check over every field of
+/// `TestRecord`, each of which fits, so the check also accepts a field that
+/// fits.
 #[cfg(debug_assertions)]
 #[test]
 fn find_checks_each_placed_field_against_the_outer_struct() {
