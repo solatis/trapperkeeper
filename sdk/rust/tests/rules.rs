@@ -31,8 +31,8 @@ unsafe impl Fields for Address {
 
 /// An order as a pipeline might hold it. Two keys differ from the Rust names,
 /// as rules written for another SDK name them. The rules read only `total`
-/// and `address`, and the other fields make the bind meet a renamed key, a
-/// text and an `Option`.
+/// and `address`, so the other fields only show that a struct with a renamed
+/// key, a text and an `Option` describes its fields and binds.
 struct Order<'a> {
     customer_id: u64,
     total: f64,
