@@ -1,0 +1,22 @@
+[package]
+name = "trapperkeeper"
+# The workspace defines no version, so each crate sets its own, as the engine
+# does.
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The SDK builds the engine's columns from a pipeline's structs.
+[dependencies]
+trapperkeeper-engine = { path = "../../engine" }
+
+[dev-dependencies]
+# proptest draws the records of the property tests (ADR-0018).
+proptest = "1"
+# The tests build the rules they plan, and a rule's id is a `Uuid`.
+uuid = "1"
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
-# The package keeps the `-engine` suffix, because the bare crate name
-# `trapperkeeper` stays free for the Rust sensor library.
+# The package keeps the `-engine` suffix, because the Rust SDK in `sdk/rust/`
+# has the bare crate name `trapperkeeper`.
 [package]
 name = "trapperkeeper-engine"
 version = "0.1.0"

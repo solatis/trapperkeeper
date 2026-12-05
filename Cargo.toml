@@ -2,9 +2,9 @@
 resolver = "3"
 # The workspace lists its members by name. A glob does not fit, because the
 # top-level directories hold Rust crates beside directories that are not
-# crates, such as doc/ today and web/, conformance/ and the SDKs in other
+# crates, such as doc/ and conformance/ today and web/ and the SDKs in other
 # languages later.
-members = ["engine", "server"]
+members = ["engine", "server", "sdk/rust"]
 
 [workspace.package]
 edition = "2024"

@@ -12,7 +12,7 @@ use std::simd::Simd;
 use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::{SimdFloat, SimdInt, SimdUint};
 
-use super::Kind;
+use super::{Kind, Marking};
 
 /// Values of one fixed-width type in a source's memory. The values lie
 /// `stride` bytes apart, and the run borrows the memory for `'a`.
@@ -291,7 +291,7 @@ impl Booleans<'_> {
 pub(super) mod sealed {
     use std::simd::{Simd, SimdCast, SimdElement};
 
-    use super::super::Kind;
+    use super::super::{Kind, Marking};
     use super::Strided;
 
     /// The part of `Number` that only this crate can see. Other crates can
@@ -318,6 +318,10 @@ pub(super) mod sealed {
         /// and `None` otherwise.
         fn values<'a>(kind: &Kind<'a>) -> Option<Strided<'a, Self>>;
 
+        /// Wraps a run of values of this type in its case of `Ints` or
+        /// `Floats`, with `marking`.
+        fn wrap<'a>(values: Strided<'a, Self>, marking: Marking<'a>) -> Kind<'a>;
+
         /// Compares 64 pairs at once and returns one bit per pair, set where
         /// `left < right`. Pair `i` is bit `i`.
         // `std::simd` implements `<` separately for each element type, each
@@ -340,7 +344,7 @@ pub(super) mod sealed {
 /// A number type that a column can hold: one of the eight int types, `f16`,
 /// `f32` or `f64`.
 // Other crates cannot add a number type, because the engine's loops only
-// exist for the types in the list of `numbers!` below (ADR-0036).
+// exist for the types in the list of `number_types!` (ADR-0036).
 pub trait Number: sealed::Number {}
 
 // Writes the impl of `Number` for one number type. `$kind::$variant` names
@@ -357,6 +361,10 @@ macro_rules! number {
                     Kind::$kind($kind::$variant(v), _) => Some(*v),
                     _ => None,
                 }
+            }
+
+            fn wrap<'a>(values: Strided<'a, Self>, marking: Marking<'a>) -> Kind<'a> {
+                Kind::$kind($kind::$variant(values), marking)
             }
 
             #[inline(always)]
@@ -386,18 +394,15 @@ macro_rules! number {
     };
 }
 
-// Writes every piece of code that must name each number type, from the one
-// list below, so a new type is one line in that list and a variant of
-// `Ints` or `Floats`. It writes the impls of `Number`, the enum
-// `NumberType`, and the macros `with_int!`, `with_float!` and
-// `with_number!`.
-//
-// The list starts with a `$` token, used below as `$d`. The macros written
-// here need `$` for their own variables, and a `$` typed directly in this
-// body would refer to the variables of `numbers!` instead.
+// Writes the impls of `Number`, the enum `NumberType`, and the macros
+// `with_int!`, `with_float!` and `with_number!` from the list that
+// `number_types!` hands over. The hand-written matches over `Ints` and
+// `Floats`, such as `Ints::len`, name each type themselves, and
+// `src/exec/AGENTS.md` lists them. The macros written here use the list's
+// leading `$` token as `$d` for their own variables.
 macro_rules! numbers {
     (
-        $d:tt
+        ($d:tt)
         ints { $($it:ty => $iv:ident, $signed:expr;)* }
         floats { $($ft:ty => $fv:ident;)* }
     ) => {
@@ -490,24 +495,7 @@ macro_rules! numbers {
     };
 }
 
-// The number types that a column can hold. Each int type says whether it is
-// signed. The variant of `Ints` or `Floats` that holds a column of the type
-// has the name of its `NumberType`.
-numbers! {
-    $
-    ints {
-        i8 => I8, true;
-        i16 => I16, true;
-        i32 => I32, true;
-        i64 => I64, true;
-        u8 => U8, false;
-        u16 => U16, false;
-        u32 => U32, false;
-        u64 => U64, false;
-    }
-    floats {
-        f16 => F16;
-        f32 => F32;
-        f64 => F64;
-    }
-}
+// `numbers!` names both the variant of `Ints` or `Floats` and the variant of
+// `NumberType` after the case name of an entry, such as `I8`, so an entry
+// whose case name has no variant in `Ints` or `Floats` does not compile.
+crate::number_types!(numbers);

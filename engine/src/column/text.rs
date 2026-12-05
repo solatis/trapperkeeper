@@ -270,10 +270,10 @@ impl<'a> Texts<'a> for Views<'a> {
 }
 
 /// The address and the length of the bytes of one text, which stays where the
-/// source holds it. An adapter over a slice of Rust structs fills a run of
-/// pieces from `String` or `&str` fields and copies no text. A piece that
-/// foreign code writes into memory keeps the promise of `from_raw`, because
-/// `Strided::from_raw` requires that every value it reads is valid.
+/// source holds it. The Rust SDK writes a run of pieces from the `String` and
+/// `&str` fields of a slice of structs. A piece that foreign code writes into
+/// memory must keep the promise of `Piece::from_raw`, because
+/// `Strided::from_raw` requires that every piece it reads is a valid one.
 // `repr(C)` fixes the layout, because Rust does not fix the layout of a `&str`,
 // and an adapter in another language writes pieces too.
 #[repr(C)]
@@ -443,8 +443,8 @@ pub enum Text<'a> {
     Offsets(AnyOffsets<'a, Utf8<'a>>),
     /// Views of 16 bytes.
     Views(Views<'a>),
-    /// A pointer and a length per row, as an adapter over a slice of Rust
-    /// structs fills them.
+    /// A pointer and a length per row, as the Rust SDK writes them for the
+    /// texts of a slice of structs.
     Pieces(Strided<'a, Piece<'a>>),
     /// Fixed-width cells of UTF-8 bytes, as numpy's `S` type.
     Bytes(Fixed<Units<'a, u8>>),
