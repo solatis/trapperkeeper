@@ -500,16 +500,16 @@ fn an_empty_slice_has_columns_of_no_rows() {
     }
 }
 
-/// A rule path that ends at a nested struct is refused, with that path in the
-/// error.
+/// A rule path that ends at a nested struct is refused, with the path from the
+/// root in the error.
 #[test]
 fn a_path_to_a_nested_struct_is_refused() {
-    let program = program(&["inner is None"]);
+    let program = program(&["inner.deep is None"]);
     let refused = FieldPlaces::<TestRecord<'_>>::find(program.fields()).err();
     assert_eq!(
         refused,
         Some(StructValue {
-            path: vec![key("inner")]
+            path: path("inner.deep")
         })
     );
 }

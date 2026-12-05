@@ -79,7 +79,7 @@ fn place_children<S>(
     node: &FieldNode,
     fields: &'static [StructField],
     base: usize,
-    prefix: &mut Vec<Segment>,
+    prefix: &[Segment],
     places: &mut [Option<Place>],
 ) -> Result<(), StructValue> {
     for (segment, child) in node.children() {
@@ -109,16 +109,13 @@ fn place_children<S>(
                 // field, so they keep `None`.
             }
             FieldKind::Struct(inner) => {
-                prefix.push(segment.clone());
+                let path = [prefix, std::slice::from_ref(segment)].concat();
                 if child.field().is_some() {
-                    return Err(StructValue {
-                        path: prefix.clone(),
-                    });
+                    return Err(StructValue { path });
                 }
                 // The nested fields lie at the nested struct's own offset, so
                 // `user.address.city` lies at the sum of three offsets.
-                place_children::<S>(child, inner, offset, prefix, places)?;
-                prefix.pop();
+                place_children::<S>(child, inner, offset, &path, places)?;
             }
         }
     }
@@ -141,7 +138,7 @@ impl<S: Fields> FieldPlaces<S> {
         // A field that the walk does not reach keeps `None`, so the engine
         // reads it as missing on every record.
         let mut places = vec![None; tree.paths().len()];
-        place_children::<S>(tree.root(), S::FIELDS, 0, &mut Vec::new(), &mut places)?;
+        place_children::<S>(tree.root(), S::FIELDS, 0, &[], &mut places)?;
         Ok(Self {
             places,
             struct_type: PhantomData,
