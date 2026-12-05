@@ -1,0 +1,152 @@
+# 0046. The Rust struct adapter
+
+Date: 2026-12-05.
+
+## Context
+
+A Rust pipeline holds its records as a slice of structs. The engine reads
+columns (`adr/0036`), and an adapter builds them over the memory of a source.
+Rust fixes the layout of a number and of a `bool`, but it fixes no layout for
+`String`, `&str` or `Option<T>`. An adapter promises that the memory it
+describes is valid, and a debug build checks the parts of that promise that it
+can check (`adr/0038`).
+
+## Decision
+
+The adapter lives in the crate `trapperkeeper` in `sdk/rust/`, a member of the
+workspace that depends on the engine (owner, 2026-12-05). The sensor code of a
+later milestone goes into the same crate.
+
+A struct type lists its fields through the unsafe trait `Fields`. Each entry
+gives the key that rules use for the field, its byte offset from
+`core::mem::offset_of!` and its Rust type (owner, 2026-12-05). The key may
+differ from the Rust field name, because a rule written for another SDK names
+a field such as `customerId`, and a Rust keyword such as `type` cannot be a
+field name. A later derive macro sets the key to the Rust name unless
+`#[trapperkeeper(rename = "...")]` gives another (owner, 2026-12-05).
+
+The entry names the field's type as a type parameter, such as
+`StructField::plain::<u64>`, and each type that a field can hold implements a
+sealed trait whose constant holds its size, its alignment and the functions
+that read it. The safety contract then reads as "the field at this offset has
+type `T`", and a reader compiled once per type reads the field as itself.
+
+The contract requires every listed field to be aligned for its type, because
+the engine requires every value to be aligned (`adr/0036`). A
+`#[repr(packed)]` struct therefore cannot implement the trait. A debug build
+checks, for each field that the rules read, that the field lies inside the
+struct and that its offset and the struct's alignment suit its type. A wrong
+offset that stays aligned passes every check of `Strided::from_raw`, which
+cannot see the size of the struct.
+
+A field holds an int of 8 to 64 bits, signed or unsigned, `isize`, `usize`,
+`f16`, `f32`, `f64`, `bool`, `String` or `&str`, an `Option` of each of these,
+or a nested struct (owner, 2026-12-05). The crate turns on the unstable
+feature `f16` for the half-precision float, as `adr/0009` asks (owner,
+2026-12-05). The adapter reads `isize` and `usize` in place as the int of the
+same width, which is `i64` and `u64` where pointers have 64 bits (owner,
+2026-12-05). It reads a `bool` in place as a byte column, which the engine
+reads as "not zero is true".
+
+Numbers and booleans are read in place, a stride of the struct's size apart.
+For a `String` or `&str` field, the adapter writes a pointer and a length per
+record once per batch, and the text's bytes stay where they are. It copies an
+`Option` field once per batch into an array, with a byte mask that marks each
+`None`. Copied numbers go into one buffer of 64-bit words, which is aligned
+for every number type, so one function writes any number type.
+
+The crate also offers `Nullable<T>`, `#[repr(C)] { missing: u8, value: T }`,
+for a number or a boolean that may be missing. Its flag byte is the engine's
+byte mask, where a byte that is not zero means no value, so the adapter reads
+a `Nullable` field in place. The docs recommend `Nullable` over `Option` for
+that reason (owner, 2026-12-05). `Nullable` offers `some`, `none` and `get`,
+and no conversion from or to `Option`, because no pipeline asks for one yet.
+
+A rule path through nested structs reaches a field by adding the offsets
+along the path. The adapter walks the rule set's field tree from its root
+beside the struct's list of fields, so a shared prefix such as `user` in
+`user.name` and `user.age` is looked up once (`adr/0035`). The places it finds
+carry the struct type, so places found for one struct type cannot read a
+slice of another.
+
+A rule that reads a nested struct itself as a value is refused, with the path
+in the error, because the engine has no column type for an object (owner,
+2026-12-05). A path whose key the struct lacks, a path that runs past a
+number, a text or a `Nullable`, and a path with an index segment get no
+column. The engine then reads that field as missing on every record, because a
+value that is not there is a null (`adr/0005`).
+
+The column builder is private to the crate, because no planned caller outside
+the crate needs the columns (owner, 2026-12-05). The SDK's tests do not run
+under Miri, because Miri is already slow and times out (owner, 2026-12-05).
+
+The engine builds a number column of any of its number types through one
+constructor, `Column::numbers`. The engine's macro `number_types!` hands its
+list of number types to another macro, and both the engine's number code and
+the SDK's impls for each number type are written from it. A number type added
+to the engine then reaches the SDK with no change in the SDK.
+
+## Rejected alternatives
+
+We rejected a module of the engine crate for the adapter, because the engine
+stays the core that every SDK embeds, and the sensor code does not belong
+there (owner, 2026-12-05).
+
+We rejected a safe trait of accessor functions, because it copies every field
+of every record per batch (owner, 2026-12-05).
+
+We rejected keys that are always the Rust field names (owner, 2026-12-05).
+
+We rejected an enum of leaf types with a macro from each case to its Rust
+type, because a macro arm that holds a text type fails to type-check a body
+that only numbers satisfy, so each use would need its own match over the
+cases.
+
+We rejected reading `String` through its private layout, because Rust does
+not promise that layout.
+
+We rejected `Option` alone, because the fast path would copy, and `Nullable`
+alone, because a struct that holds `Option` today could not describe the field
+(owner, 2026-12-05).
+
+We rejected a null column for a rule that reads a nested struct as a value,
+because `user is None` would then be true where another SDK answers false
+(owner, 2026-12-05).
+
+We rejected an error for a path that the struct does not have, because a
+record without the field is an ordinary case of a schema that varies.
+
+We rejected copying an `Option` of a nested struct in this decision, because
+the adapter would copy every field under it on every batch (owner,
+2026-12-05).
+
+We rejected a public column builder (owner, 2026-12-05), and running the SDK's
+tests under Miri (owner, 2026-12-05).
+
+We rejected a list of number types in the SDK, pinned by the bound
+`T: Number`, because a new engine type would be missing in the SDK until
+someone adds it. A blanket impl over every `Number` conflicts with the impls
+for `bool`, `String` and `&str`, because `Number` is a trait of another crate.
+
+We rejected one buffer per number type for the copies, because every match
+over the thirteen cases would repeat the list of types.
+
+## Consequences
+
+Until the derive macro exists, a user writes an `unsafe impl` of `Fields` by
+hand, and a wrong offset is undefined behavior in a release build.
+
+A user who keeps `Option` pays one copy per such field per batch. A source
+for Rust that holds columns, as a dataframe does, would avoid every copy, and
+it is out of scope, because the owner does not expect Rust to become a major
+target (owner, 2026-12-05).
+
+A typo in a rule's path reads as null with no warning.
+
+A struct cannot yet describe a `Vec` field, an `Option` of a nested struct, an
+`i128` or a `char`.
+
+The SDK crate turns on a second unstable feature beside the engine's.
+
+The adapter's offset arithmetic is checked by debug assertions and by property
+tests only, and not under Miri.
