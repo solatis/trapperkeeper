@@ -183,8 +183,8 @@ mod tests {
     }
 
     /// A debug build panics on a placed field that runs past the end of the
-    /// struct, measured at the size of the field's type plain, as an `Option`
-    /// or as a `Nullable`, on a
+    /// struct, where an `Option` or a `Nullable` counts with its own size, on
+    /// a
     /// misaligned offset, and in a struct whose alignment is below the
     /// field's.
     #[test]
