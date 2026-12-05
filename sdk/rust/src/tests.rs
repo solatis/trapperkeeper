@@ -496,6 +496,29 @@ proptest! {
     }
 }
 
+proptest! {
+    /// The columns of a slice of one record read, at row 0, what the columns
+    /// of the slice that holds the record read at its row. The engine's own
+    /// tests show that a batch gives each record the outcome it gets alone,
+    /// so with this property one struct gets its batch outcome.
+    #[test]
+    fn a_slice_of_one_has_the_columns_of_its_row(drawn in vec(drawn(), 1..200)) {
+        let records = drawn.iter().map(build).collect::<Vec<_>>();
+        let program = every_value_field();
+        let places = FieldPlaces::<TestRecord<'_>>::find(program.fields()).expect("no rule reads a struct");
+        let batch = StructBatch::read(&places, &records);
+        let columns = batch.columns();
+        for (row, record) in records.iter().enumerate() {
+            let one = StructBatch::read(&places, std::slice::from_ref(record));
+            for (column, single) in columns.iter().zip(one.columns()) {
+                let column = column.as_ref().expect("the struct has every value field");
+                let single = single.expect("the struct has every value field");
+                prop_assert_eq!(read_back(&single, 0), read_back(column, row), "record {}", row);
+            }
+        }
+    }
+}
+
 /// An empty slice gives a batch of zero rows, with a column of zero rows for
 /// each field. An empty slice has a dangling address, and in a debug build
 /// `Strided::from_raw` asserts that the address that each read in place gets
