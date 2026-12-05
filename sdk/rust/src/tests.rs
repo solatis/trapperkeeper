@@ -467,15 +467,20 @@ pub(crate) fn every_value_field() -> Program {
 proptest! {
     /// Every column of a batch reads, at each record, the value of that
     /// record's field, and marks a `None` or a missing `Nullable` as no value.
+    /// A slice of one record reads the same value at row 0. The engine's test
+    /// `a_batch_gives_each_record_its_outcome_alone` shows that equal column
+    /// values give equal outcomes in a batch and alone, so one struct also
+    /// gets its batch outcome.
     #[test]
     fn each_column_reads_the_values_of_its_records(drawn in vec(drawn(), 0..200)) {
-        // The test builds a batch over drawn records and reads each column
-        // back.
+        // The test builds a batch over drawn records, and a batch over each
+        // record alone, and reads each column back.
         //
         // 1. It builds the records from the drawn values.
         // 2. It builds the batch for a rule set that reads every value field.
-        // 3. It reads each column at each record and compares it with the
-        //    record's own field.
+        // 3. For each record, it reads each column at the record's row, and
+        //    the column of a slice of that record alone at row 0, and
+        //    compares both with the record's own field.
 
         // 1. build the records
         let records = drawn.iter().map(build).collect::<Vec<_>>();
@@ -484,13 +489,20 @@ proptest! {
         let program = every_value_field();
         let places = FieldPlaces::<TestRecord<'_>>::find(program.fields()).expect("no rule reads a struct");
         let batch = StructBatch::read(&places, &records);
+        let columns = batch.columns();
 
-        // 3. compare each column with its records
-        for (field, column) in program.fields().paths().iter().zip(batch.columns()) {
-            let name = VALUE_PATHS.iter().find(|p| path(p) == *field).expect("every field is a value field");
-            let column = column.expect("the struct has every value field");
-            for (row, record) in records.iter().enumerate() {
-                prop_assert_eq!(read_back(&column, row), value_of(record, name), "{} of record {}", name, row);
+        // 3. compare the columns with the records
+        for (row, record) in records.iter().enumerate() {
+            let one = StructBatch::read(&places, std::slice::from_ref(record));
+            // The paths and both lists of columns follow the field numbers, so
+            // the zip pairs each path with its own columns.
+            let fields = program.fields().paths().iter().zip(columns.iter().zip(one.columns()));
+            for (field, (column, single)) in fields {
+                let name = VALUE_PATHS.iter().find(|p| path(p) == *field).expect("every field is a value field");
+                let column = column.as_ref().expect("the struct has every value field");
+                let single = single.expect("the struct has every value field");
+                prop_assert_eq!(read_back(column, row), value_of(record, name), "{} of record {}", name, row);
+                prop_assert_eq!(read_back(&single, 0), value_of(record, name), "{} alone, record {}", name, row);
             }
         }
     }

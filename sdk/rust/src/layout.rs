@@ -1,8 +1,5 @@
 //! Finds, once per struct type, which struct field each rule field names and
 //! where that field lies in the struct.
-// Temporary: only the tests find the places of fields, until code outside the
-// tests runs rules over a slice of structs.
-#![cfg_attr(not(test), expect(dead_code))]
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -21,12 +18,13 @@ pub(crate) struct Place {
     pub(crate) value: Value,
 }
 
-/// The error of `FieldPlaces::find`: a rule reads a nested struct as a value,
-/// such as `user is None` where `user` is a struct. The engine has no column
-/// for a struct.
+/// A rule reads a nested struct as a value, such as `user is None` where
+/// `user` is a struct. The crate refuses such a rule set, because the engine
+/// has no column for a struct. `path` leads from the struct's root to the
+/// nested struct.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StructValue {
-    pub(crate) path: Vec<Segment>,
+pub struct StructValue {
+    pub path: Vec<Segment>,
 }
 
 impl fmt::Display for StructValue {

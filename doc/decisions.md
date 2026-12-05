@@ -48,9 +48,12 @@ milestones "Sensor events are ingested" and "A Rust pipeline reports matches".
 
 ## The one-row path
 
-One row runs the same plan as a batch (`adr/0035`) and pays the interpreter's
-fixed cost per step. The form of the one-row path is open. Decide with the
-milestone "The evaluator".
+The call for one record runs a batch of one and returns the batch's result
+type (`adr/0037`). Each step of the interpreter costs the same small amount
+per call, whatever the number of rows, so one row pays that cost for each
+step (`adr/0035`). The JIT that ADR-0035 rejected ran 4 to 8 times faster than
+the interpreter on one row. Whether one record gets a path that avoids that
+cost is open. Decide it from measurements on the CI targets.
 
 ## Host engines: Polars and Spark
 

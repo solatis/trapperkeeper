@@ -2,9 +2,6 @@
 //! reads each of them, and `Nullable`. The adapter is the code of this crate
 //! that builds the engine's columns over a slice of structs, and a batch is
 //! one such slice.
-// Temporary: only the tests build a `StructBatch`, which calls the readers,
-// until code outside the tests runs rules over a slice of structs.
-#![cfg_attr(not(test), expect(dead_code))]
 
 use std::marker::PhantomData;
 use std::mem::{align_of, offset_of, size_of};

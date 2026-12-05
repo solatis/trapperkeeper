@@ -1,6 +1,6 @@
 # 0037. A batch equals its single records
 
-Date: 2026-11-16.
+Date: 2026-12-05.
 
 ## Context
 
@@ -9,7 +9,14 @@ Pipelines hand over batches, and some hand over one record per call.
 ## Decision
 
 The batch call is the primary one, and the call for one record wraps it
-(owner, 2026-11-12).
+(owner, 2026-11-12). A bound program is a rule set that the engine has planned
+and bound for the column types of one source of records, such as one struct
+type of a Rust pipeline. Its call for one record passes a batch of one record
+to its batch call, which runs the same plan as any batch (`adr/0035`). The call
+for one record returns the same result type as the batch call (owner,
+2026-12-05). In the Rust SDK these are `BoundRules::evaluate_one` and
+`BoundRules::evaluate`, which return `Outcomes`. The default call of a sensor,
+below, sits on top of these calls.
 
 A batch gives each record the outcome it gets when it is evaluated alone.
 Batching is an optimization (owner, 2026-11-13). A property test of the
@@ -37,6 +44,10 @@ An exception that names the throwing rules only, because the result exists
 anyway and the caller can use it.
 
 Masks as the default result, because a caller wants its own object back.
+
+The call for one record does not return a list of one outcome per rule,
+because every caller would then learn a second result type (owner,
+2026-12-05).
 
 ## Consequences
 
