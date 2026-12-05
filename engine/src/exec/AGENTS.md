@@ -65,4 +65,5 @@ executor knows no rule text.
   `number_types!` in `src/lib.rs`. `numbers!` in `src/column/values.rs` writes
   from that line the type's `Number` impl, its `NumberType` variant and its
   arm in `with_int!`, `with_float!` and `with_number!`, so the comparisons of
-  `bind.rs` cover the type with no change there.
+  `bind.rs` cover the type with no change there. The Rust SDK writes its
+  impls for the type from the same line.
