@@ -108,25 +108,35 @@ impl Words {
     }
 }
 
-/// What a batch wrote for one field: numbers or booleans in words, or one
-/// piece per text.
+/// Builds the number column over words that hold one number type, with
+/// `marking`.
+type NumbersOverWords = for<'b> fn(&'b Words, Marking<'b>) -> Column<'b>;
+
+/// Builds the number column over the words that `copy_option_numbers::<_, C>`
+/// wrote.
+fn numbers_over_words<'b, C: Number>(words: &'b Words, marking: Marking<'b>) -> Column<'b> {
+    // SAFETY: only `copy_option_numbers::<_, C>` pairs words with this
+    // function for `C`, and it wrote them as `C`.
+    let values = unsafe { words.values::<C>() };
+    // The mask has a byte for each value it was written with.
+    Column::numbers(Strided::from_slice(values), marking).expect("one mask byte per value")
+}
+
+/// What a batch wrote for one field.
 pub(crate) enum CopiedValues<'a> {
-    Words(Words),
+    // The function that wrote the numbers also chose the function that reads
+    // them, so the words and the type they are read as cannot part.
+    Numbers(Words, NumbersOverWords),
+    // One byte per boolean, which is 0 or 1.
+    Booleans(Words),
     Pieces(Vec<Piece<'a>>),
 }
 
-/// Builds the column over what a batch wrote for one field, with `marking`.
-type OverCopies = for<'b, 'c> fn(&'b CopiedValues<'c>, Marking<'b>) -> Column<'b>;
-
-/// What a batch wrote for one field, with the function that builds the column
-/// over it, and the byte mask of the `None` records where the field is an
-/// `Option`.
+/// What a batch wrote for one field, and the byte mask of the `None` records
+/// where the field is an `Option`.
 pub(crate) struct Copied<'a> {
     values: CopiedValues<'a>,
     mask: Option<Vec<u8>>,
-    // The function that wrote the values also chose this function, so the
-    // buffer and the type it is read as cannot part.
-    column: OverCopies,
 }
 
 impl Copied<'_> {
@@ -137,48 +147,22 @@ impl Copied<'_> {
         let marking = self.mask.as_deref().map_or(Marking::Never, |m| {
             Marking::ByteMask(Strided::from_slice(m))
         });
-        (self.column)(&self.values, marking)
+        // The mask has a byte for each value it was written with, so no
+        // constructor below meets another row count.
+        match &self.values {
+            CopiedValues::Numbers(words, column) => column(words, marking),
+            CopiedValues::Booleans(words) => {
+                // SAFETY: `copy_option_booleans` wrote these words as `u8`.
+                let values = unsafe { words.values::<u8>() };
+                Column::booleans(Booleans::Bytes(Strided::from_slice(values)), marking)
+                    .expect("one mask byte per value")
+            }
+            CopiedValues::Pieces(pieces) => {
+                Column::text(Text::Pieces(Strided::from_slice(pieces)), marking)
+                    .expect("one mask byte per piece")
+            }
+        }
     }
-}
-
-/// Builds the number column over the words that `copy_option_numbers::<_, C>`
-/// wrote.
-fn numbers_over_words<'b, C: Number>(
-    values: &'b CopiedValues<'_>,
-    marking: Marking<'b>,
-) -> Column<'b> {
-    let CopiedValues::Words(words) = values else {
-        unreachable!("`copy_option_numbers` writes words")
-    };
-    // SAFETY: `copy_option_numbers::<_, C>` wrote these words as `C`, and it
-    // paired them with this function for `C`.
-    let values = unsafe { words.values::<C>() };
-    // The mask has a byte for each value it was written with.
-    Column::numbers(Strided::from_slice(values), marking).expect("one mask byte per value")
-}
-
-/// Builds the boolean column over the words that `copy_option_booleans`
-/// wrote.
-fn booleans_over_words<'b>(values: &'b CopiedValues<'_>, marking: Marking<'b>) -> Column<'b> {
-    let CopiedValues::Words(words) = values else {
-        unreachable!("`copy_option_booleans` writes words")
-    };
-    // SAFETY: `copy_option_booleans` wrote these words as `u8`.
-    let values = unsafe { words.values::<u8>() };
-    // The mask has a byte for each value it was written with.
-    Column::booleans(Booleans::Bytes(Strided::from_slice(values)), marking)
-        .expect("one mask byte per value")
-}
-
-/// Builds the text column over the pieces that `write_pieces` or
-/// `write_option_pieces` wrote.
-fn pieces_over_copies<'b>(values: &'b CopiedValues<'_>, marking: Marking<'b>) -> Column<'b> {
-    let CopiedValues::Pieces(pieces) = values else {
-        unreachable!("the text writers write pieces")
-    };
-    // The mask has a byte for each piece it was written with.
-    Column::text(Text::Pieces(Strided::from_slice(pieces)), marking)
-        .expect("one mask byte per piece")
 }
 
 /// A number or a boolean that may be missing. A struct that holds its
@@ -315,7 +299,6 @@ unsafe fn write_pieces<T: AsRef<str> + 'static>(records: Records<'_>, offset: us
     Copied {
         values: CopiedValues::Pieces(pieces),
         mask: None,
-        column: pieces_over_copies,
     }
 }
 
@@ -344,7 +327,6 @@ unsafe fn write_option_pieces<T: AsRef<str> + 'static>(
     Copied {
         values: CopiedValues::Pieces(pieces),
         mask: Some(mask),
-        column: pieces_over_copies,
     }
 }
 
@@ -394,9 +376,8 @@ unsafe fn copy_option_numbers<T: InPlaceValue, C: Number>(
     // `T` has its size and takes every bit pattern of it.
     let (words, mask) = unsafe { copy_options::<T, C>(records, offset) };
     Copied {
-        values: CopiedValues::Words(words),
+        values: CopiedValues::Numbers(words, numbers_over_words::<C>),
         mask: Some(mask),
-        column: numbers_over_words::<C>,
     }
 }
 
@@ -410,9 +391,8 @@ unsafe fn copy_option_booleans(records: Records<'_>, offset: usize) -> Copied<'_
     // SAFETY: the caller promises the field, and a `bool` is a valid `u8`.
     let (words, mask) = unsafe { copy_options::<bool, u8>(records, offset) };
     Copied {
-        values: CopiedValues::Words(words),
+        values: CopiedValues::Booleans(words),
         mask: Some(mask),
-        column: booleans_over_words,
     }
 }
 
