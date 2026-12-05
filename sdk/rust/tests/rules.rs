@@ -1,5 +1,5 @@
-//! Tests the crate's public call: rules run over structs through
-//! `BoundRules`, and binding refuses the rule sets that cannot run. The
+//! Tests that rules run over structs through `BoundRules`, and that binding
+//! refuses the rule sets that cannot run. The
 //! crate's own tests check the columns of renamed keys, nested paths and
 //! optional and absent fields, so these tests run the real engine over a small
 //! struct and do not check those columns again.
