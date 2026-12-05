@@ -491,7 +491,7 @@ proptest! {
         let batch = StructBatch::read(&places, &records);
         let columns = batch.columns();
 
-        // 3. compare each column and each slice of one with the records
+        // 3. compare the columns with the records
         for (row, record) in records.iter().enumerate() {
             let one = StructBatch::read(&places, std::slice::from_ref(record));
             // The paths and both lists of columns follow the field numbers, so
