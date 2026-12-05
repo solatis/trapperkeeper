@@ -50,7 +50,8 @@ milestones "Sensor events are ingested" and "A Rust pipeline reports matches".
 
 The call for one record runs a batch of one and returns the batch's result
 type (`adr/0037`). One row pays the interpreter's fixed cost per step
-(`adr/0035`), and a JIT measured 4 to 8 times faster on one row. Whether one
+(`adr/0035`). The JIT that ADR-0035 rejected ran 4 to 8 times faster than
+the interpreter on one row. Whether one
 record gets a path that avoids that cost is open. Decide it from measurements
 on the CI targets.
 
