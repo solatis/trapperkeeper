@@ -194,7 +194,8 @@ impl Footprint {
 pub(crate) type ReadInPlace = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Column<'a>;
 
 /// Writes a text field or an `Option` field at the given offset of each
-/// record once per batch, with the promise of `ReadInPlace`.
+/// record once per batch. A caller makes the promise that `ReadInPlace`
+/// states.
 pub(crate) type CopyField = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Copied<'a>;
 
 /// How the adapter reads a plain field: in place, or written once per batch.
@@ -428,6 +429,7 @@ unsafe fn copy_options<T: InPlaceValue, C: Copy>(
     records: RecordMemory<'_>,
     offset: usize,
 ) -> (Words, Vec<u8>) {
+    // `Words::write` checks the alignment of `C`.
     const { assert!(size_of::<T>() == size_of::<C>()) };
     let mut mask = vec![0; records.len()];
     let words = Words::write(records.len(), |row| {
