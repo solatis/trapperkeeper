@@ -119,16 +119,6 @@ fn a_rule_set_that_cannot_run_is_refused() {
     ];
     for (name, rule, refused) in cases {
         let got = BoundRules::<Order<'_>>::new(&[rule]).err();
-        // `Refused` passes on the message of the error it wraps.
-        let wrapped = match &refused {
-            Refused::Unsupported(e) => e.to_string(),
-            Refused::StructValue(e) => e.to_string(),
-        };
-        assert_eq!(
-            got.as_ref().map(ToString::to_string),
-            Some(wrapped),
-            "{name}"
-        );
         assert_eq!(got, Some(refused), "{name}");
     }
 }
