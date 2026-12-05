@@ -1,7 +1,8 @@
-//! Rules over structs through the bound rule set, the crate's public call, and
-//! the rule sets that binding refuses. The crate's own tests cover renamed
-//! keys, nested paths and optional and absent fields, so these tests run the
-//! real engine over a small struct and do not repeat them.
+//! Tests the crate's public call: rules run over structs through
+//! `BoundRules`, and binding refuses the rule sets that cannot run. The
+//! crate's own tests check the columns of renamed keys, nested paths and
+//! optional and absent fields, so these tests run the real engine over a small
+//! struct and do not check those columns again.
 
 use std::collections::BTreeMap;
 use std::mem::offset_of;
@@ -29,7 +30,9 @@ unsafe impl Fields for Address {
 }
 
 /// An order as a pipeline might hold it. Two keys differ from the Rust names,
-/// as rules written for another SDK name them.
+/// as rules written for another SDK name them. The rules read only `total`
+/// and `address`, and the other fields make the bind meet a renamed key, a
+/// text and an `Option`.
 struct Order<'a> {
     customer_id: u64,
     total: f64,
@@ -75,8 +78,9 @@ fn rule(id: u128, text: &str) -> Rule {
     }
 }
 
-/// A bound rule set gives each record of a slice its outcome from the real
-/// engine, and `evaluate_one` gives one record the outcome of its row.
+/// The real engine gives each record of a slice its outcome through the bound
+/// rule set. `evaluate_one` gives one record the outcome that its row gets in
+/// the slice.
 #[test]
 fn rules_over_a_slice_give_each_record_its_outcome() {
     let bound = BoundRules::<Order<'_>>::new(&[rule(1, "total > 10")]).expect("the rules bind");
@@ -94,8 +98,9 @@ fn rules_over_a_slice_give_each_record_its_outcome() {
     assert_eq!(one.rules()[0].outcome(0), Outcome::Matched);
 }
 
-/// Binding refuses a rule that reads a nested struct as a value, with its
-/// path, and a rule that the engine cannot run, with its rule.
+/// Binding refuses a rule that reads a nested struct as a value, and the error
+/// names the struct's path. Binding also refuses a rule that the engine cannot
+/// run, and the error names the rule.
 #[test]
 fn a_rule_set_that_cannot_run_is_refused() {
     let cases = [
@@ -108,6 +113,8 @@ fn a_rule_set_that_cannot_run_is_refused() {
         ),
         (
             "expression_the_engine_cannot_run",
+            // The planner has no step for arithmetic yet, and its refusal
+            // names the expression by its JSON key, `add` for `+`.
             rule(2, "total + 1 > 2"),
             Refused::Unsupported(Unsupported {
                 rule_id: Uuid::from_u128(2),
