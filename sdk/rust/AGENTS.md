@@ -2,8 +2,9 @@
 
 **What**: the Rust sensor library, crate `trapperkeeper`. A pipeline's struct
 type describes its fields through the unsafe trait `Fields`, and the crate
-builds the engine's columns over a slice of such structs. It depends on the
-engine and on nothing of the server.
+builds the engine's columns over a slice of such structs. The adapter is the
+code that builds these columns, and a batch is one slice that it reads. It
+depends on the engine and on nothing of the server.
 
 **Map**:
 
@@ -24,8 +25,9 @@ engine and on nothing of the server.
   each field lies inside the struct and is aligned.
 - A number or boolean field, plain or `Nullable`, is read in place, and every
   text and every `Option` field is written once per batch.
-- The flag byte of `Nullable` is the engine's byte mask: a byte that is not
-  zero means missing.
+- The adapter reads the flag byte of `Nullable` as the engine's byte mask,
+  the marking in which one byte per row says whether the row has a value. A
+  byte that is not zero means missing.
 
 **Why**:
 
@@ -34,8 +36,10 @@ engine and on nothing of the server.
   ADR-0038.
 
 **How to**: build, lint and test with the commands in the root `AGENTS.md`.
-`cargo test -p trapperkeeper` runs this crate alone. The engine's
-`number_types!` writes the impls of a new number type here. The tests in
+`cargo test -p trapperkeeper` runs this crate alone. The engine's macro
+`number_types!` hands its list of number types to `engine_numbers!` in
+`src/leaf.rs`, which writes the impls of `LeafValue` and `InPlaceValue` for
+each type, so a new number type needs no line in `src/leaf.rs`. The tests in
 `src/tests.rs` need the type too: its case in `read_back`, its `TestValue`
 impl, through `test_ints!` for an int, and its line in `test_record!`. A new
 leaf
