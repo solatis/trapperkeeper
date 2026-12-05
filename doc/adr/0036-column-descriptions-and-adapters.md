@@ -1,6 +1,6 @@
 # 0036. Column descriptions and adapters
 
-Date: 2026-11-26.
+Date: 2026-12-05.
 
 ## Context
 
@@ -17,15 +17,15 @@ possible (owner, 2026-11-13).
 
 A view describes each column in our own column description. The description
 gives the value type and width, where the values are and how far apart they are,
-and how "no value" is marked: never, by a bitmap or by a byte mask. Arrow is
-one case of it (owner, 2026-11-13).
+and how "no value" is marked: never, by a bitmap or by a byte mask (owner,
+2026-11-13).
 
 The source picks which of these markings a column has. A NaN in a float column
 is no value (`adr/0005`) in every source and under every marking (owner,
 2026-11-26).
 
-No framework is a model for the description. Arrow is one source among numpy,
-pandas, Polars, DuckDB and Rust structs. The layouts of all these sources
+No framework is a model for the description. The sources are numpy, pandas,
+Polars, DuckDB and Rust structs. The layouts of all these sources
 count equally, and the description picks abstractions that cover all of them
 at once (owner, 2026-11-26).
 
@@ -88,9 +88,8 @@ had the wrong type, beside the column (owner, 2026-11-13).
 An adapter is compiled against the core's traits, in our SDK crates and in a
 Rust user's crate, so it can read memory in its own way (owner, 2026-11-13).
 
-The arrow-rs crate serves the Arrow case. arrow-rs imports Arrow data,
-validates it and gives typed access to it. A Rust user passes arrow-rs arrays
-(owner, 2026-11-12, 2026-11-13).
+Arrow is no source. The engine has no Arrow adapter, and a Rust pipeline hands
+over no Arrow batch (owner, 2026-12-05).
 
 The column types and the loops are our own. A loop reads a source's memory in
 place, with no intermediate column format between the two (owner,
@@ -104,9 +103,6 @@ column with a stride each need a pass over the data.
 arrow-rs arrays as the executor's column type, because owning the
 implementation gives more flexibility, and arrow-rs has no stride, no byte
 mask and no NaN as null.
-
-Writing the Arrow import ourselves, because dropping arrow-rs would be
-anti-pragmatic unless it performs badly.
 
 The machine-learning formats bfloat16 and the 8-bit floats, until a source
 needs them (owner, 2026-11-26).
