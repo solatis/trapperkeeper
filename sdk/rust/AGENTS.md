@@ -40,6 +40,7 @@ depends on the engine and on nothing of the server.
 - The adapter, its trait and its field types: ADR-0046.
 - Column descriptions and adapters: ADR-0036. An adapter promises its memory:
   ADR-0038.
+- The call for one record wraps the batch call: ADR-0037.
 
 **How to**: build, lint and test with the commands in the root `AGENTS.md`.
 `cargo test -p trapperkeeper` runs this crate alone. The engine's macro
