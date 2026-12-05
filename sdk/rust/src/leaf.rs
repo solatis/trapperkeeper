@@ -1,6 +1,8 @@
 //! The types of a struct field that has no fields of its own, how the adapter
 //! reads each of them, and `Nullable`.
-#![expect(dead_code)]
+// Temporary: only the tests build a `StructBatch`, which calls the readers,
+// until code outside the tests runs rules over a slice of structs.
+#![cfg_attr(not(test), expect(dead_code))]
 
 use std::marker::PhantomData;
 use std::mem::{align_of, offset_of, size_of};

@@ -10,6 +10,7 @@ use trapperkeeper_engine::plan::{Program, plan};
 use trapperkeeper_engine::{Action, Rule, Segment, parse};
 use uuid::Uuid;
 
+use crate::batch::StructBatch;
 use crate::fields::{Fields, StructField};
 use crate::layout::{FieldPlaces, StructValue};
 use crate::leaf::Nullable;
@@ -86,6 +87,15 @@ macro_rules! test_record {
                 )*
             ];
         }
+
+        /// The path of each field of `TestRecord` that holds a leaf value,
+        /// with dots between its keys.
+        pub(crate) const VALUE_PATHS: &[&str] = &[
+            "tag",
+            "inner.deep.x",
+            "customerId",
+            $(stringify!($plain), stringify!($option), $(stringify!($nullable),)?)*
+        ];
     };
 }
 
@@ -140,6 +150,36 @@ fn field_number(program: &Program, path: &[Segment]) -> usize {
 /// Returns the path segment of `key`.
 fn key(key: &str) -> Segment {
     Segment::Key(key.to_owned())
+}
+
+/// Returns the segments of a path of keys with dots between them, such as
+/// `inner.deep.x`.
+pub(crate) fn path(text: &str) -> Vec<Segment> {
+    text.split('.').map(key).collect()
+}
+
+/// Plans a rule set that reads every field of `VALUE_PATHS`.
+pub(crate) fn every_value_field() -> Program {
+    let texts = VALUE_PATHS
+        .iter()
+        .map(|p| format!("{p} is None"))
+        .collect::<Vec<_>>();
+    program(&texts.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// An empty slice gives a batch of zero rows, with a column of zero rows for
+/// each field. An empty slice has a dangling address, which the reads in
+/// place must not move past.
+#[test]
+fn an_empty_slice_has_columns_of_no_rows() {
+    let program = every_value_field();
+    let places =
+        FieldPlaces::<TestRecord<'_>>::find(program.fields()).expect("no rule reads a struct");
+    let batch = StructBatch::read(&places, &[]);
+    assert_eq!(batch.rows(), 0);
+    for column in batch.columns() {
+        assert_eq!(column.map(|c| c.rows()), Some(0));
+    }
 }
 
 /// A rule path that ends at a nested struct is refused, with that path in the

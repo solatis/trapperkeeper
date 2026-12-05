@@ -1,5 +1,7 @@
 //! Finds the struct field of each field that a rule set reads, once per
 //! struct type.
+// Temporary: only the tests find the places of fields, until code outside the
+// tests runs rules over a slice of structs.
 #![cfg_attr(not(test), expect(dead_code))]
 
 use std::fmt;
@@ -152,7 +154,8 @@ impl<S: Fields> FieldPlaces<S> {
     }
 }
 
-#[cfg(test)]
+// The check that these tests run exists in a debug build only.
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use std::panic::catch_unwind;
 
@@ -175,7 +178,6 @@ mod tests {
     /// A debug build panics on a placed field that runs past the end of the
     /// struct, on a misaligned offset, and in a struct whose alignment is below
     /// the field's.
-    #[cfg(debug_assertions)]
     #[test]
     fn a_field_that_does_not_fit_fails_the_debug_check() {
         // Each case fails one condition of the check alone.

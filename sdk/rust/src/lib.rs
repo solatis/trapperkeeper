@@ -7,6 +7,7 @@
 // names this feature, as ADR-0009 asks.
 #![feature(f16)]
 
+mod batch;
 mod fields;
 mod layout;
 mod leaf;
