@@ -60,9 +60,9 @@ impl<S: Fields> BoundRules<S> {
         // Bind reads only the types of the columns, and the columns of an
         // empty slice of `S` have the types of every batch.
         let empty = StructBatch::read(&places, &[] as &[S]);
-        // The batch gives one column per field, and bind refuses only
-        // comparisons and searches between two list fields, which no struct
-        // field is.
+        // The batch gives one column per field, and bind refuses only some
+        // comparisons and searches that involve a list field. No struct field
+        // is a list.
         let bound = program
             .bind(&empty.columns())
             .expect("bind accepts the columns of a struct");
