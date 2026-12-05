@@ -17,7 +17,6 @@ use trapperkeeper_engine::{Action, parse};
 use uuid::Uuid;
 
 /// The address of an order, nested in it.
-#[repr(C)]
 struct Address {
     city: String,
 }
@@ -31,7 +30,6 @@ unsafe impl Fields for Address {
 
 /// An order as a pipeline might hold it. Two keys differ from the Rust names,
 /// as rules written for another SDK name them.
-#[repr(C)]
 struct Order<'a> {
     customer_id: u64,
     total: f64,
