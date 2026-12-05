@@ -183,10 +183,8 @@ mod tests {
     }
 
     /// A debug build panics on a placed field that runs past the end of the
-    /// struct, where an `Option` or a `Nullable` counts with its own size, on
-    /// a
-    /// misaligned offset, and in a struct whose alignment is below the
-    /// field's.
+    /// struct, where an `Option` or a `Nullable` counts with its own size, on a
+    /// misaligned offset, and in a struct whose alignment is below the field's.
     #[test]
     fn a_field_that_does_not_fit_fails_the_debug_check() {
         // Each case fails one condition of the check alone.
