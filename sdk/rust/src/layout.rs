@@ -36,6 +36,8 @@ impl fmt::Display for StructValue {
             match segment {
                 Segment::Key(key) if i == 0 => write!(f, "{key}")?,
                 Segment::Key(key) => write!(f, ".{key}")?,
+                // `place_children` skips every index segment, so no path it
+                // refuses holds one. The arm keeps the form a rule writes.
                 Segment::Index(index) => write!(f, "[{index}]")?,
             }
         }
@@ -138,7 +140,8 @@ impl<S: Fields> FieldPlaces<S> {
         // A field that the walk does not reach keeps `None`, so the engine
         // reads it as missing on every record.
         let mut places = vec![None; tree.paths().len()];
-        place_children::<S>(tree.root(), S::FIELDS, 0, &[], &mut places)?;
+        let start_of_s = 0;
+        place_children::<S>(tree.root(), S::FIELDS, start_of_s, &[], &mut places)?;
         Ok(Self {
             places,
             struct_type: PhantomData,

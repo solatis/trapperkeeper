@@ -165,6 +165,76 @@ impl Copied<'_> {
     }
 }
 
+/// The size and the alignment of a field's type, which the debug check holds
+/// the field's offset to.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Footprint {
+    pub(crate) size: usize,
+    pub(crate) align: usize,
+}
+
+impl Footprint {
+    /// Returns the footprint of `T`.
+    const fn of<T>() -> Self {
+        Self {
+            size: size_of::<T>(),
+            align: align_of::<T>(),
+        }
+    }
+}
+
+/// Reads a number or boolean field in place over a slice of records.
+pub(crate) type ReadInPlace = for<'a> unsafe fn(Records<'a>, usize) -> Column<'a>;
+
+/// Writes a text field or an `Option` field once per batch.
+pub(crate) type CopyField = for<'a> unsafe fn(Records<'a>, usize) -> Copied<'a>;
+
+/// How the adapter reads a plain field: in place, or written once per batch.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ReadPlain {
+    InPlace(ReadInPlace),
+    Copy(CopyField),
+}
+
+/// How the adapter reads one leaf type, plain or as an `Option`: its footprint
+/// in each shape and the function that reads it in each. `LeafValue::LEAF` is
+/// the only way to get one.
+#[derive(Debug, Clone, Copy)]
+pub struct Leaf {
+    pub(crate) plain: Footprint,
+    pub(crate) option: Footprint,
+    // Each function is a generic reader of this module, compiled for the leaf
+    // type, so no match over the types runs per batch.
+    pub(crate) read_plain: ReadPlain,
+    pub(crate) copy_option: CopyField,
+}
+
+/// How the adapter reads a number or a boolean as a `Nullable`: the footprint
+/// of `Nullable<T>` and its reader. `InPlaceValue::NULLABLE` is the only way
+/// to get one.
+#[derive(Debug, Clone, Copy)]
+pub struct NullableLeaf {
+    pub(crate) footprint: Footprint,
+    pub(crate) read: ReadInPlace,
+}
+
+mod sealed {
+    /// Seals `LeafValue`, so that only this crate lists the leaf types.
+    pub trait Sealed {}
+}
+
+/// A type of a struct field that has no fields of its own: an int, a float,
+/// `isize`, `usize`, `bool`, `String` or `&str`.
+pub trait LeafValue: sealed::Sealed {
+    const LEAF: Leaf;
+}
+
+/// A leaf type that the adapter reads in place: a number or a boolean. Only
+/// these can be the value of a `Nullable`.
+pub trait InPlaceValue: LeafValue + Copy + Default {
+    const NULLABLE: NullableLeaf;
+}
+
 /// A number or a boolean that may be missing. A struct that holds its
 /// optional values as `Nullable` costs no copy per batch, where `Option`
 /// costs one.
@@ -394,76 +464,6 @@ unsafe fn copy_option_booleans(records: Records<'_>, offset: usize) -> Copied<'_
         values: CopiedValues::Booleans(words),
         mask: Some(mask),
     }
-}
-
-/// The size and the alignment of a field's type, which the debug check holds
-/// the field's offset to.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Footprint {
-    pub(crate) size: usize,
-    pub(crate) align: usize,
-}
-
-impl Footprint {
-    /// Returns the footprint of `T`.
-    const fn of<T>() -> Self {
-        Self {
-            size: size_of::<T>(),
-            align: align_of::<T>(),
-        }
-    }
-}
-
-/// Reads a number or boolean field in place over a slice of records.
-pub(crate) type ReadInPlace = for<'a> unsafe fn(Records<'a>, usize) -> Column<'a>;
-
-/// Writes a text field or an `Option` field once per batch.
-pub(crate) type CopyField = for<'a> unsafe fn(Records<'a>, usize) -> Copied<'a>;
-
-/// How the adapter reads a plain field: in place, or written once per batch.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum ReadPlain {
-    InPlace(ReadInPlace),
-    Copy(CopyField),
-}
-
-/// How the adapter reads one leaf type, plain or as an `Option`: its footprint
-/// in each shape and the function that reads it in each. `LeafValue::LEAF` is
-/// the only way to get one.
-#[derive(Debug, Clone, Copy)]
-pub struct Leaf {
-    pub(crate) plain: Footprint,
-    pub(crate) option: Footprint,
-    // Each function is a generic reader of this module, compiled for the leaf
-    // type, so no match over the types runs per batch.
-    pub(crate) read_plain: ReadPlain,
-    pub(crate) copy_option: CopyField,
-}
-
-/// How the adapter reads a number or a boolean as a `Nullable`: the footprint
-/// of `Nullable<T>` and its reader. `InPlaceValue::NULLABLE` is the only way
-/// to get one.
-#[derive(Debug, Clone, Copy)]
-pub struct NullableLeaf {
-    pub(crate) footprint: Footprint,
-    pub(crate) read: ReadInPlace,
-}
-
-mod sealed {
-    /// Seals `LeafValue`, so that only this crate lists the leaf types.
-    pub trait Sealed {}
-}
-
-/// A type of a struct field that has no fields of its own: an int, a float,
-/// `isize`, `usize`, `bool`, `String` or `&str`.
-pub trait LeafValue: sealed::Sealed {
-    const LEAF: Leaf;
-}
-
-/// A leaf type that the adapter reads in place: a number or a boolean. Only
-/// these can be the value of a `Nullable`.
-pub trait InPlaceValue: LeafValue + Copy + Default {
-    const NULLABLE: NullableLeaf;
 }
 
 // Writes the impls of `LeafValue` and `InPlaceValue` for the number type `$t`,

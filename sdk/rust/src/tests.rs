@@ -597,6 +597,19 @@ unsafe impl Fields for SixteenBytes {
     )];
 }
 
+/// Returns whether `find` panics on the fields of `S` that the rule `text`
+/// reads.
+#[cfg(debug_assertions)]
+fn find_panics<S: Fields>(text: &str) -> bool {
+    let program = program(&[text]);
+    // Nothing of the closure is used after a panic, so no state that the
+    // panic broke can be seen.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        drop(FieldPlaces::<S>::find(program.fields()));
+    }))
+    .is_err()
+}
+
 /// `find` checks each placed field at its offset from the start of the outer
 /// struct.
 #[cfg(debug_assertions)]
@@ -615,17 +628,4 @@ fn find_checks_each_placed_field_against_the_outer_struct() {
     for (name, panicked) in cases {
         assert!(panicked, "{name} passed the check");
     }
-}
-
-/// Returns whether `find` panics on the fields of `S` that the rule `text`
-/// reads.
-#[cfg(debug_assertions)]
-fn find_panics<S: Fields>(text: &str) -> bool {
-    let program = program(&[text]);
-    // Nothing of the closure is used after a panic, so no state that the
-    // panic broke can be seen.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        drop(FieldPlaces::<S>::find(program.fields()));
-    }))
-    .is_err()
 }
