@@ -1,9 +1,5 @@
 //! The trait through which a struct type lists its fields, and the
 //! description of one field.
-// Temporary: only the tests read these descriptions, when they look up where
-// each field lies in a struct. Code outside the tests reads them once it runs
-// rules over a slice of structs.
-#![cfg_attr(not(test), expect(dead_code))]
 
 use crate::leaf::{Footprint, InPlaceValue, Leaf, LeafValue, NullableLeaf};
 

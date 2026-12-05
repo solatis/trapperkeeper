@@ -1,0 +1,104 @@
+//! A rule set bound for one struct type, with a call for a slice of structs.
+
+use std::fmt;
+
+use trapperkeeper_engine::Rule;
+use trapperkeeper_engine::exec::{Bound, Outcomes};
+use trapperkeeper_engine::plan::{Unsupported, plan};
+
+use crate::batch::StructBatch;
+use crate::fields::Fields;
+use crate::layout::{FieldPlaces, StructValue};
+
+/// Why a rule set cannot run on a struct type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// A rule holds an expression that this version does not evaluate.
+    Unsupported(Unsupported),
+    /// A rule reads a nested struct as a value.
+    StructValue(StructValue),
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported(e) => e.fmt(f),
+            Self::StructValue(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// A rule set planned and bound for the struct type `S`. It evaluates any
+/// slice of `S` and gives each rule's outcome per record.
+pub struct BoundRules<S> {
+    // `FieldPlaces<S>` holds `S` only as `fn() -> S`, so the bound rules are
+    // covariant in `S`. Rules bound for `Row<'static>` then evaluate rows that
+    // borrow for less, and they are `Send` and `Sync` for any `S`.
+    places: FieldPlaces<S>,
+    bound: Bound,
+}
+
+impl<S: Fields> BoundRules<S> {
+    /// Plans `rules`, which `validate` accepted, and binds the program for
+    /// the fields of `S`. Fails when a rule holds an expression that this
+    /// version does not evaluate, or reads a nested struct of `S` as a value.
+    ///
+    /// # Errors
+    ///
+    /// `Refused::Unsupported` with the rule and the expression, and
+    /// `Refused::StructValue` with the path.
+    ///
+    /// # Panics
+    ///
+    /// A rule that `validate` refuses may panic in the planner.
+    pub fn new(rules: &[Rule]) -> Result<Self, Refused> {
+        let program = plan(rules).map_err(Refused::Unsupported)?;
+        let places = FieldPlaces::<S>::find(program.fields()).map_err(Refused::StructValue)?;
+        // Bind reads only the types of the columns, and the columns of an
+        // empty slice of `S` have the types of every batch.
+        let empty = StructBatch::read(&places, &[] as &[S]);
+        // The batch gives one column per field, and bind refuses only
+        // comparisons and searches between two list fields, which no struct
+        // field is.
+        let bound = program
+            .bind(&empty.columns())
+            .expect("bind accepts the columns of a struct");
+        Ok(Self { places, bound })
+    }
+
+    /// Evaluates the rules over `records` and returns, for each rule, the
+    /// records it matched and the records it could not evaluate.
+    ///
+    /// # Panics
+    ///
+    /// Does not panic, because every slice of `S` gives columns of the types
+    /// that bind saw.
+    #[must_use]
+    pub fn evaluate(&self, records: &[S]) -> Outcomes {
+        let batch = StructBatch::read(&self.places, records);
+        // Every batch builds its columns from the places that bind saw, so
+        // each column has the type, the presence and the row count that run
+        // checks.
+        self.bound
+            .run(batch.rows(), &batch.columns())
+            .expect("the columns of a slice of `S` match the bind")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BoundRules;
+    use crate::tests::TestRecord;
+
+    /// Rules bound for records that borrow for `'static` serve records that
+    /// borrow for less. The crate's tests compile only when this coercion
+    /// holds.
+    #[expect(dead_code)]
+    fn bound_rules_are_covariant_in_the_struct<'r, 'a>(
+        r: &'r BoundRules<TestRecord<'static>>,
+    ) -> &'r BoundRules<TestRecord<'a>> {
+        r
+    }
+}

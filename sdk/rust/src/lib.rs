@@ -11,8 +11,16 @@ mod batch;
 mod fields;
 mod layout;
 mod leaf;
+mod rules;
 #[cfg(test)]
 mod tests;
 
 pub use fields::{Fields, StructField};
+pub use layout::StructValue;
 pub use leaf::{InPlaceValue, LeafValue, Nullable};
+pub use rules::{BoundRules, Refused};
+// A pipeline reads the outcomes and the errors of a bound rule set without
+// naming the engine crate.
+pub use trapperkeeper_engine::exec::{Fault, Outcome, Outcomes, RuleOutcome};
+pub use trapperkeeper_engine::plan::Unsupported;
+pub use trapperkeeper_engine::{Rule, Segment};

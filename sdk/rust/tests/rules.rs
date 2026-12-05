@@ -1,0 +1,119 @@
+//! Rules over structs through the bound rule set, the crate's public call, and
+//! the rule sets that binding refuses. The crate's own tests cover renamed
+//! keys, nested paths and optional and absent fields, so these tests run the
+//! real engine over a small struct and do not repeat them.
+
+use std::collections::BTreeMap;
+use std::mem::offset_of;
+
+use trapperkeeper::{
+    BoundRules, Fields, Outcome, Refused, Rule, Segment, StructField, StructValue,
+};
+use trapperkeeper_engine::plan::Unsupported;
+use trapperkeeper_engine::{Action, parse};
+use uuid::Uuid;
+
+/// The address of an order, nested in it.
+#[repr(C)]
+struct Address {
+    city: String,
+}
+
+// SAFETY: `offset_of!` gives the offset of the field, of the type that its
+// constructor names.
+unsafe impl Fields for Address {
+    const FIELDS: &'static [StructField] =
+        &[StructField::plain::<String>("city", offset_of!(Self, city))];
+}
+
+/// An order as a pipeline might hold it. Two keys differ from the Rust names,
+/// as rules written for another SDK name them.
+#[repr(C)]
+struct Order<'a> {
+    customer_id: u64,
+    total: f64,
+    kind: &'a str,
+    note: Option<String>,
+    address: Address,
+}
+
+// SAFETY: `offset_of!` gives the offset of each field, and the constructor of
+// each names the field's type.
+unsafe impl<'a> Fields for Order<'a> {
+    const FIELDS: &'static [StructField] = &[
+        StructField::plain::<u64>("customerId", offset_of!(Self, customer_id)),
+        StructField::plain::<f64>("total", offset_of!(Self, total)),
+        StructField::plain::<&'a str>("type", offset_of!(Self, kind)),
+        StructField::option::<String>("note", offset_of!(Self, note)),
+        StructField::nested("address", offset_of!(Self, address), Address::FIELDS),
+    ];
+}
+
+/// Returns an order with the given total, and fixed values elsewhere.
+fn order(total: f64) -> Order<'static> {
+    Order {
+        customer_id: 7,
+        total,
+        kind: "retail",
+        note: None,
+        address: Address {
+            city: "Lyon".to_owned(),
+        },
+    }
+}
+
+/// Returns the rule with the text `text` and the id `id`.
+fn rule(id: u128, text: &str) -> Rule {
+    Rule {
+        rule_id: Uuid::from_u128(id),
+        rule_title: None,
+        action: Action::Observe,
+        sample_rate: 1.0,
+        scope: BTreeMap::new(),
+        expression: parse(text).expect("the rule parses"),
+    }
+}
+
+/// A bound rule set gives each record of a slice its outcome from the real
+/// engine.
+#[test]
+fn rules_over_a_slice_give_each_record_its_outcome() {
+    let bound = BoundRules::<Order<'_>>::new(&[rule(1, "total > 10")]).expect("the rules bind");
+    let orders = [order(5.0), order(12.5), order(40.0)];
+    let outcomes = bound.evaluate(&orders);
+    let rule = &outcomes.rules()[0];
+    let got = (0..orders.len())
+        .map(|row| rule.outcome(row))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        got,
+        [Outcome::NotMatched, Outcome::Matched, Outcome::Matched]
+    );
+}
+
+/// Binding refuses a rule that reads a nested struct as a value, with its
+/// path, and a rule that the engine cannot run, with its rule.
+#[test]
+fn a_rule_set_that_cannot_run_is_refused() {
+    let cases = [
+        (
+            "nested_struct_as_value",
+            rule(1, "address is None"),
+            Refused::StructValue(StructValue {
+                path: vec![Segment::Key("address".to_owned())],
+            }),
+        ),
+        (
+            "expression_the_engine_cannot_run",
+            rule(2, "total + 1 > 2"),
+            Refused::Unsupported(Unsupported {
+                rule_id: Uuid::from_u128(2),
+                key: "add",
+            }),
+        ),
+    ];
+    for (name, rule, refused) in cases {
+        let got = BoundRules::<Order<'_>>::new(&[rule]).err();
+        assert_eq!(got, Some(refused), "{name}");
+    }
+}

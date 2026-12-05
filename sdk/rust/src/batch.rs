@@ -1,9 +1,6 @@
 //! The engine's columns over a slice of structs, a batch. The adapter reads
 //! numbers and booleans in place. For texts and `Option` values it writes
 //! buffers that the batch owns, once per batch.
-// Temporary: only the tests build a `StructBatch`, until code outside the
-// tests runs rules over a slice of structs.
-#![cfg_attr(not(test), expect(dead_code))]
 
 use trapperkeeper_engine::column::Column;
 
