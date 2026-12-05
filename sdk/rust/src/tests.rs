@@ -498,7 +498,8 @@ proptest! {
 
 proptest! {
     /// The columns of a slice of one record read, at row 0, what the columns
-    /// of the slice that holds the record read at its row. The engine's own
+    /// of the slice that holds the record read at its row, and both read the
+    /// record's own field. The engine's own
     /// tests show that a batch gives each record the outcome it gets alone,
     /// so with this property one struct gets its batch outcome.
     #[test]
@@ -510,10 +511,15 @@ proptest! {
         let columns = batch.columns();
         for (row, record) in records.iter().enumerate() {
             let one = StructBatch::read(&places, std::slice::from_ref(record));
-            for (column, single) in columns.iter().zip(one.columns()) {
+            let fields = program.fields().paths().iter().zip(columns.iter().zip(one.columns()));
+            for (field, (column, single)) in fields {
+                let name = VALUE_PATHS.iter().find(|p| path(p) == *field).expect("every field is a value field");
                 let column = column.as_ref().expect("the struct has every value field");
                 let single = single.expect("the struct has every value field");
-                prop_assert_eq!(read_back(&single, 0), read_back(column, row), "record {}", row);
+                // Both readings equal the record's own field, so a fault that
+                // both batches share does not pass.
+                prop_assert_eq!(read_back(&single, 0), value_of(record, name), "{} of record {}", name, row);
+                prop_assert_eq!(read_back(column, row), value_of(record, name), "{} of record {}", name, row);
             }
         }
     }
