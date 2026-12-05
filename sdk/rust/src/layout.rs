@@ -1,5 +1,5 @@
-//! Finds the struct field of each field that a rule set reads, once per
-//! struct type.
+//! Finds, once per struct type, which struct field each rule field names and
+//! where that field lies in the struct.
 // Temporary: only the tests find the places of fields, until code outside the
 // tests runs rules over a slice of structs.
 #![cfg_attr(not(test), expect(dead_code))]
@@ -13,7 +13,7 @@ use trapperkeeper_engine::plan::{FieldNode, FieldTree};
 
 use crate::fields::{FieldKind, Fields, StructField, Value};
 
-/// Where a field that the rules read lies in a struct, and how the adapter
+/// Where a field that the rules read lies in a struct, and how `StructBatch`
 /// reads it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Place {
@@ -63,8 +63,10 @@ fn debug_assert_fits<S>(place: Place) {
         place.offset,
         size_of::<S>()
     );
-    // Both the offset and the alignment of `S` must suit the field's type,
-    // because a packed struct has alignment 1.
+    // A struct lies at an address that is a multiple of its own alignment, so
+    // the field is aligned in every record only when its offset is a multiple
+    // of its alignment and the struct's alignment is at least as large. A
+    // packed struct or an array of bytes has alignment 1.
     debug_assert!(
         place.offset.is_multiple_of(field.align) && align_of::<S>() >= field.align,
         "a field aligned to {} at offset {} of a struct aligned to {}",
@@ -90,8 +92,8 @@ fn place_children<S>(
         let Segment::Key(key) = segment else {
             continue;
         };
-        // A key that the struct lacks keeps `None`. Of two fields with one
-        // key, the rules read the first.
+        // A key that the struct lacks keeps `None`. An impl may list one key
+        // for two fields, and the rules then read the first that it lists.
         let Some(field) = fields.iter().find(|f| f.key == key) else {
             continue;
         };
@@ -100,10 +102,14 @@ fn place_children<S>(
             FieldKind::Value(value) => {
                 if let Some(number) = child.field() {
                     let place = Place { offset, value };
-                    // A wrong offset that stays aligned passes the checks of
-                    // `Strided::from_raw`, so a debug build checks each placed
-                    // field against `S` itself.
+                    // `Strided::from_raw` checks only that the first value is
+                    // aligned and that the stride suits the type, so it passes
+                    // a wrong offset that stays aligned. A debug build also
+                    // checks each placed field against the size of `S`.
                     debug_assert_fits::<S>(place);
+                    // `find` gives `places` one entry per field of the tree,
+                    // and the tree numbers its fields from 0, so `number` lies
+                    // inside it.
                     places[number] = Some(place);
                 }
                 // The children of a leaf, such as `name.first` where `name` is
@@ -129,7 +135,8 @@ fn place_children<S>(
 pub(crate) struct FieldPlaces<S> {
     places: Vec<Option<Place>>,
     // Ties the places to the struct type whose offsets they hold, so a batch
-    // over a slice of another type does not compile.
+    // over a slice of another type does not compile. `fn() -> S` holds no
+    // `S`, so the places are `Send` and `Sync` whatever `S` is.
     struct_type: PhantomData<fn() -> S>,
 }
 
@@ -176,7 +183,8 @@ mod tests {
     }
 
     /// A debug build panics on a placed field that runs past the end of the
-    /// struct, measured at the size of the field's type in its shape, on a
+    /// struct, measured at the size of the field's type plain, as an `Option`
+    /// or as a `Nullable`, on a
     /// misaligned offset, and in a struct whose alignment is below the
     /// field's.
     #[test]
