@@ -42,7 +42,8 @@ pub struct BoundRules<S> {
 }
 
 impl<S: Fields> BoundRules<S> {
-    /// Plans `rules`, which `validate` accepted, and binds the program for
+    /// Plans `rules`, which the engine's `validate` accepted, and binds the
+    /// program for
     /// the fields of `S`. Fails when a rule holds an expression that this
     /// version does not evaluate, or reads a nested struct of `S` as a value.
     ///
@@ -80,15 +81,16 @@ impl<S: Fields> BoundRules<S> {
     pub fn evaluate(&self, records: &[S]) -> Outcomes {
         let batch = StructBatch::read(&self.places, records);
         // Every batch builds its columns from the places that bind saw, so
-        // each column has the type, the presence and the row count that run
-        // checks.
+        // each field has a column exactly where bind saw one, of the type
+        // that bind saw, with one row per record.
         self.bound
             .run(batch.rows(), &batch.columns())
             .expect("the columns of a slice of `S` match the bind")
     }
 
-    /// Evaluates the rules over one struct. Record 0 of the result is its
-    /// outcome, which is the outcome it gets inside any batch (ADR-0037).
+    /// Evaluates the rules over one struct. `outcome(0)` of each rule of the
+    /// result gives the struct's outcome, which is the outcome it gets inside
+    /// any batch (ADR-0037).
     #[must_use]
     pub fn evaluate_one(&self, record: &S) -> Outcomes {
         self.evaluate(std::slice::from_ref(record))
@@ -128,6 +130,8 @@ mod tests {
     fn bound_rules_are_send_and_sync_for_any_struct() {
         fn assert_send_and_sync<T: Send + Sync>() {}
         assert_send_and_sync::<BoundRules<NotShared>>();
+        // The lint for dead code refuses a field that nothing reads, so the
+        // test reads the `Rc` once.
         drop(NotShared(Rc::new(0)).0);
     }
 }
