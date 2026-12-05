@@ -17,9 +17,9 @@ sensor can opt into stricter behavior.
 ## Layout
 
 Each component has one top-level directory. The Rust crates form one Cargo
-workspace whose members are the engine and the server, and the root
-`Cargo.toml` lists them. Only directories that have code exist. The table names
-the other directories so that the layout is fixed before they arrive. A
+workspace whose members are the engine, the server and the Rust SDK, and the
+root `Cargo.toml` lists them. Only directories that have code exist. The table
+names the other directories so that the layout is fixed before they arrive. A
 component directory has its own `AGENTS.md`, and inside `server/` each module
 directory gets one as it appears.
 
@@ -27,14 +27,14 @@ The active milestone is the open milestone on GitHub with the lowest number.
 Its description states a goal and lists what must be true for the goal to be
 met, and the next issues cover what that list still lacks.
 
-| Directory      | What                                                                   | Exists                           |
-| -------------- | ---------------------------------------------------------------------- | -------------------------------- |
-| `server/`      | the server binary: APIs, store, `serve`, `migrate`, `reset-superadmin` | yes, see `server/AGENTS.md`      |
-| `engine/`      | the rule engine crate, embeddable by pipelines                         | yes, see `engine/AGENTS.md`      |
-| `sdk/<lang>/`  | one sensor SDK per language                                            | not yet                          |
-| `web/`         | the browser UI                                                         | not yet                          |
-| `conformance/` | the language-neutral evaluation fixtures                               | yes, see `conformance/AGENTS.md` |
-| `agent/`       | the AI agent, a client of the management API                           | not yet                          |
+| Directory      | What                                                                   | Exists                                                             |
+| -------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `server/`      | the server binary: APIs, store, `serve`, `migrate`, `reset-superadmin` | yes, see `server/AGENTS.md`                                        |
+| `engine/`      | the rule engine crate, embeddable by pipelines                         | yes, see `engine/AGENTS.md`                                        |
+| `sdk/<lang>/`  | one sensor SDK per language                                            | `sdk/rust/`, see `sdk/rust/AGENTS.md`; the other languages not yet |
+| `web/`         | the browser UI                                                         | not yet                                                            |
+| `conformance/` | the language-neutral evaluation fixtures                               | yes, see `conformance/AGENTS.md`                                   |
+| `agent/`       | the AI agent, a client of the management API                           | not yet                                                            |
 
 ## How to
 
