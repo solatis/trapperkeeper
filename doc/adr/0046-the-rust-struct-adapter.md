@@ -59,9 +59,9 @@ own size, into a buffer of 64-bit words. Such a buffer is aligned for every
 number type, so one function writes any number type.
 
 The crate also offers `Nullable<T>`, `#[repr(C)] { missing: u8, value: T }`,
-for a number or a boolean that may be missing. Its flag byte is the engine's
-byte mask, where a byte that is not zero means no value, so the adapter reads
-a `Nullable` field in place. The docs recommend `Nullable` over `Option` for
+for a number or a boolean that may be missing. The adapter reads its flag
+byte as the engine's byte mask, where a byte that is not zero means no value,
+so it reads a `Nullable` field in place. The docs recommend `Nullable` over `Option` for
 that reason (owner, 2026-12-05). `Nullable` offers `some`, `none` and `get`,
 and no conversion from or to `Option`, because no pipeline asks for one yet.
 
@@ -101,9 +101,9 @@ of every record per batch (owner, 2026-12-05).
 
 We rejected keys that are always the Rust field names (owner, 2026-12-05).
 
-We rejected an enum with one case per leaf type, the type of a field with no
-fields of its own, and a macro that turns each
-case into its Rust type. Code that reads numbers would then compile once for
+A leaf type is the type of a field with no fields of its own. We rejected an
+enum with one case per leaf type and a macro that turns each case into its
+Rust type. Code that reads numbers would then compile once for
 each case, also for the text types, and it does not compile for a text type.
 So each use would need a match of its own over the cases.
 
@@ -132,7 +132,7 @@ We rejected a second list of number types in the SDK, because a number type
 added to the engine would be missing in the SDK until someone added it there
 too. We also rejected one impl for every type that implements the engine's
 `Number`, because Rust then refuses the impls for `bool`, `String` and `&str`
-beside it: `Number` belongs to another crate, which could implement it for
+beside it. `Number` belongs to another crate, which could implement it for
 those types later.
 
 We rejected one buffer per number type for the copies. The buffer would be an
