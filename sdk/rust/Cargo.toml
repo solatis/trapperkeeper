@@ -8,8 +8,7 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# The SDK builds the engine's columns from a pipeline's structs and runs the
-# engine on them.
+# The SDK builds the engine's columns from a pipeline's structs.
 [dependencies]
 trapperkeeper-engine = { path = "../../engine" }
 
