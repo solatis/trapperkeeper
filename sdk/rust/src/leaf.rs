@@ -150,8 +150,9 @@ impl Copied<'_> {
         let marking = self.mask.as_deref().map_or(Marking::Never, |m| {
             Marking::ByteMask(Strided::from_slice(m))
         });
-        // Each writer writes one mask byte per value, so each constructor
-        // below gets equal row counts.
+        // A writer of an `Option` writes one mask byte per value, and a plain
+        // text has no mask, so each constructor below gets a marking that
+        // fits its values.
         match &self.values {
             CopiedValues::Numbers(words, column) => column(words, marking),
             CopiedValues::Booleans(words) => {
