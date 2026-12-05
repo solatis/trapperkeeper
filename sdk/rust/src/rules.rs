@@ -33,19 +33,22 @@ impl std::error::Error for Refused {}
 
 /// A rule set planned and bound for the struct type `S`. It evaluates any
 /// slice of `S`, or one `S`, and gives each rule's outcome per record.
+///
+/// Rules bound for a struct with a lifetime, such as `Order<'static>`, also
+/// evaluate structs that borrow for less, so a pipeline binds once.
+/// `BoundRules` is `Send` and `Sync` whatever `S` is.
 pub struct BoundRules<S> {
-    // `FieldPlaces<S>` holds `S` only as `fn() -> S`, so the bound rules are
-    // covariant in `S`. Rules bound for `Row<'static>` then evaluate rows that
-    // borrow for less, and they are `Send` and `Sync` for any `S`.
+    // `FieldPlaces<S>` holds `S` only as `fn() -> S`, which gives both
+    // promises of the doc above.
     places: FieldPlaces<S>,
     bound: Bound,
 }
 
 impl<S: Fields> BoundRules<S> {
     /// Plans `rules`, which the engine's `validate` accepted, and binds the
-    /// program for
-    /// the fields of `S`. Fails when a rule holds an expression that this
-    /// version does not evaluate, or reads a nested struct of `S` as a value.
+    /// program for the fields of `S`. Fails when a rule holds an expression
+    /// that this version does not evaluate, or reads a nested struct of `S` as
+    /// a value.
     ///
     /// # Errors
     ///
@@ -54,7 +57,7 @@ impl<S: Fields> BoundRules<S> {
     ///
     /// # Panics
     ///
-    /// A rule that `validate` refuses may panic in the planner.
+    /// The planner may panic on a rule that `validate` refuses.
     pub fn new(rules: &[Rule]) -> Result<Self, Refused> {
         let program = plan(rules).map_err(Refused::Unsupported)?;
         let places = FieldPlaces::<S>::find(program.fields()).map_err(Refused::StructValue)?;
@@ -75,8 +78,7 @@ impl<S: Fields> BoundRules<S> {
     ///
     /// # Panics
     ///
-    /// Does not panic, because every slice of `S` gives columns of the types
-    /// that bind saw.
+    /// Does not panic.
     #[must_use]
     pub fn evaluate(&self, records: &[S]) -> Outcomes {
         let batch = StructBatch::read(&self.places, records);
