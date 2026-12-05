@@ -7,8 +7,8 @@ repository.workspace = true
 publish.workspace = true
 
 # The binary is `trapperkeeper`, the product's name. The package keeps the
-# `-server` suffix so the bare crate name stays free for the Rust sensor
-# library.
+# `-server` suffix, because the Rust SDK in `sdk/rust/` has the bare crate
+# name `trapperkeeper`.
 [[bin]]
 name = "trapperkeeper"
 path = "src/main.rs"

@@ -2632,6 +2632,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "trapperkeeper"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "trapperkeeper-engine",
+]
+
+[[package]]
 name = "trapperkeeper-engine"
 version = "0.1.0"
 dependencies = [
