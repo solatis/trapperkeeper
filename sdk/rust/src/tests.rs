@@ -2,10 +2,16 @@
 //! leaf type, plain and as `Option`, a `Nullable` of each number and boolean
 //! type, a field whose key differs from its Rust name, and a struct nested two
 //! deep. The rule sets come from the engine's `parse` and `plan`.
+//!
+//! The property test compares each column with the values of its records'
+//! fields, so a wrong offset shows at its field and its record.
 
 use std::collections::BTreeMap;
-use std::mem::offset_of;
+use std::mem::{offset_of, size_of};
 
+use proptest::collection::vec;
+use proptest::prelude::*;
+use trapperkeeper_engine::column::{Booleans, Column, Floats, Ints, Kind, Marking, Text, Texts};
 use trapperkeeper_engine::plan::{Program, plan};
 use trapperkeeper_engine::{Action, Rule, Segment, parse};
 use uuid::Uuid;
@@ -13,7 +19,241 @@ use uuid::Uuid;
 use crate::batch::StructBatch;
 use crate::fields::{Fields, StructField};
 use crate::layout::{FieldPlaces, StructValue};
-use crate::leaf::Nullable;
+use crate::leaf::{InPlaceValue, Nullable};
+
+/// The values drawn for one record. Each field takes the next word, the next
+/// flag or the next text, in the order of the fields.
+#[derive(Debug, Clone)]
+pub(crate) struct Drawn {
+    words: Vec<u64>,
+    flags: Vec<bool>,
+    texts: Vec<String>,
+}
+
+/// More words and flags than `TestRecord` has fields, and more texts than it
+/// has text fields.
+const DRAWS: usize = 64;
+
+/// Draws the values of one record.
+fn drawn() -> impl Strategy<Value = Drawn> {
+    (
+        vec(any::<u64>(), DRAWS),
+        vec(any::<bool>(), DRAWS),
+        vec(any::<String>(), 4),
+    )
+        .prop_map(|(words, flags, texts)| Drawn {
+            words,
+            flags,
+            texts,
+        })
+}
+
+/// Hands out the values of a `Drawn` one field at a time.
+pub(crate) struct Draw<'a> {
+    words: std::slice::Iter<'a, u64>,
+    flags: std::slice::Iter<'a, bool>,
+    texts: std::slice::Iter<'a, String>,
+}
+
+impl<'a> Draw<'a> {
+    fn new(d: &'a Drawn) -> Self {
+        Self {
+            words: d.words.iter(),
+            flags: d.flags.iter(),
+            texts: d.texts.iter(),
+        }
+    }
+
+    fn word(&mut self) -> u64 {
+        *self.words.next().expect("`DRAWS` words cover every field")
+    }
+
+    fn flag(&mut self) -> bool {
+        *self.flags.next().expect("`DRAWS` flags cover every field")
+    }
+
+    fn text(&mut self) -> &'a String {
+        self.texts.next().expect("four texts cover the text fields")
+    }
+}
+
+/// A value of a field, as the test compares it. An int compares by its
+/// value, and a float by its bits, because a drawn NaN is not equal to
+/// itself.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Cell<'a> {
+    Missing,
+    Int(i128),
+    Float(u64),
+    Bool(bool),
+    Text(&'a str),
+}
+
+/// A field type that the test draws and compares.
+pub(crate) trait TestValue<'a>: Sized {
+    fn draw(d: &mut Draw<'a>) -> Self;
+    fn cell(&self) -> Cell<'_>;
+}
+
+// Writes `TestValue` for each int type. A drawn int is the first bytes of a
+// word.
+macro_rules! test_ints {
+    ($($t:ty),*) => {$(
+        impl TestValue<'_> for $t {
+            fn draw(d: &mut Draw<'_>) -> Self {
+                let bytes = d.word().to_ne_bytes();
+                Self::from_ne_bytes(bytes[..size_of::<Self>()].try_into().expect("a word holds every int"))
+            }
+
+            fn cell(&self) -> Cell<'_> {
+                Cell::Int(i128::try_from(*self).expect("an i128 holds every int"))
+            }
+        }
+    )*};
+}
+
+test_ints!(i8, i16, i32, i64, u8, u16, u32, u64, isize, usize);
+
+impl TestValue<'_> for f16 {
+    fn draw(d: &mut Draw<'_>) -> Self {
+        let bytes = d.word().to_ne_bytes();
+        f16::from_bits(u16::from_ne_bytes([bytes[0], bytes[1]]))
+    }
+
+    fn cell(&self) -> Cell<'_> {
+        Cell::Float(u64::from(self.to_bits()))
+    }
+}
+
+impl TestValue<'_> for f32 {
+    fn draw(d: &mut Draw<'_>) -> Self {
+        let bytes = d.word().to_ne_bytes();
+        f32::from_bits(u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn cell(&self) -> Cell<'_> {
+        Cell::Float(u64::from(self.to_bits()))
+    }
+}
+
+impl TestValue<'_> for f64 {
+    fn draw(d: &mut Draw<'_>) -> Self {
+        f64::from_bits(d.word())
+    }
+
+    fn cell(&self) -> Cell<'_> {
+        Cell::Float(self.to_bits())
+    }
+}
+
+impl TestValue<'_> for bool {
+    fn draw(d: &mut Draw<'_>) -> Self {
+        d.flag()
+    }
+
+    fn cell(&self) -> Cell<'_> {
+        Cell::Bool(*self)
+    }
+}
+
+impl TestValue<'_> for String {
+    fn draw(d: &mut Draw<'_>) -> Self {
+        d.text().clone()
+    }
+
+    fn cell(&self) -> Cell<'_> {
+        Cell::Text(self)
+    }
+}
+
+impl<'a> TestValue<'a> for &'a str {
+    fn draw(d: &mut Draw<'a>) -> Self {
+        d.text()
+    }
+
+    fn cell(&self) -> Cell<'_> {
+        Cell::Text(self)
+    }
+}
+
+impl<'a, T: TestValue<'a>> TestValue<'a> for Option<T> {
+    fn draw(d: &mut Draw<'a>) -> Self {
+        // The value is drawn also for a `None`, so that the fields after it
+        // take the same words whatever the flag.
+        let present = d.flag();
+        let value = T::draw(d);
+        present.then_some(value)
+    }
+
+    fn cell(&self) -> Cell<'_> {
+        self.as_ref().map_or(Cell::Missing, T::cell)
+    }
+}
+
+impl<'a, T: InPlaceValue + for<'b> TestValue<'b>> TestValue<'a> for Nullable<T> {
+    fn draw(d: &mut Draw<'a>) -> Self {
+        // The value is drawn also for a missing one, as for an `Option`.
+        let present = d.flag();
+        let value = T::draw(d);
+        if present {
+            Nullable::some(value)
+        } else {
+            Nullable::none()
+        }
+    }
+
+    fn cell(&self) -> Cell<'_> {
+        // A number or a boolean borrows nothing, so its cell outlives the
+        // value that `get` returns.
+        self.get().map_or(Cell::Missing, |v| match v.cell() {
+            Cell::Int(i) => Cell::Int(i),
+            Cell::Float(f) => Cell::Float(f),
+            Cell::Bool(b) => Cell::Bool(b),
+            Cell::Missing | Cell::Text(_) => {
+                unreachable!("a `Nullable` holds a number or a boolean")
+            }
+        })
+    }
+}
+
+/// Returns the value of `column` at `row`, read through the engine's types.
+fn read_back<'c>(column: &Column<'c>, row: usize) -> Cell<'c> {
+    let (Kind::Ints(_, marking)
+    | Kind::Floats(_, marking)
+    | Kind::Booleans(_, marking)
+    | Kind::Text(_, marking)
+    | Kind::List(_, marking)) = column.kind();
+    let missing = match marking {
+        Marking::Never => false,
+        Marking::Bitmap(bits) => !bits.get(row),
+        Marking::ByteMask(mask) => mask.get(row) != 0,
+    };
+    if missing {
+        return Cell::Missing;
+    }
+    match column.kind() {
+        Kind::Ints(ints, _) => Cell::Int(match ints {
+            Ints::I8(v) => i128::from(v.get(row)),
+            Ints::I16(v) => i128::from(v.get(row)),
+            Ints::I32(v) => i128::from(v.get(row)),
+            Ints::I64(v) => i128::from(v.get(row)),
+            Ints::U8(v) => i128::from(v.get(row)),
+            Ints::U16(v) => i128::from(v.get(row)),
+            Ints::U32(v) => i128::from(v.get(row)),
+            Ints::U64(v) => i128::from(v.get(row)),
+        }),
+        Kind::Floats(floats, _) => Cell::Float(match floats {
+            Floats::F16(v) => u64::from(v.get(row).to_bits()),
+            Floats::F32(v) => u64::from(v.get(row).to_bits()),
+            Floats::F64(v) => v.get(row).to_bits(),
+        }),
+        Kind::Booleans(Booleans::Bytes(v), _) => Cell::Bool(v.get(row) != 0),
+        Kind::Text(Text::Pieces(pieces), _) => {
+            Cell::Text(std::str::from_utf8(Texts::get(pieces, row)).expect("a piece holds UTF-8"))
+        }
+        _ => panic!("the adapter builds no column of this layout"),
+    }
+}
 
 /// The struct two deep in `TestRecord`, at an offset other than 0 in its
 /// parent `Inner`.
@@ -46,9 +286,22 @@ unsafe impl Fields for Inner {
     )];
 }
 
-// Writes `TestRecord` and its `Fields` impl. Each line names a leaf type and
-// the Rust names of its plain field, its `Option` field and, for a number or
-// a boolean, its `Nullable` field. Each field's key is its Rust name.
+/// Builds the nested struct from the next drawn values.
+fn build_inner(d: &mut Draw<'_>) -> Inner {
+    Inner {
+        flag: TestValue::draw(d),
+        deep: Deep {
+            flag: TestValue::draw(d),
+            x: TestValue::draw(d),
+        },
+    }
+}
+
+// Writes `TestRecord`, its `Fields` impl, the list of the paths of its value
+// fields, `build`, which builds a record from drawn values, and `value_of`,
+// which reads the field at a path of a record. Each line names a leaf type
+// and the Rust names of its plain field, its `Option` field and, for a number
+// or a boolean, its `Nullable` field. Each field's key is its Rust name.
 macro_rules! test_record {
     (
         <$lt:lifetime>
@@ -96,6 +349,38 @@ macro_rules! test_record {
             "customerId",
             $(stringify!($plain), stringify!($option), $(stringify!($nullable),)?)*
         ];
+
+        /// Builds a record from the values of `drawn`.
+        fn build<$lt>(drawn: &$lt Drawn) -> TestRecord<$lt> {
+            let d = &mut Draw::new(drawn);
+            // A struct literal evaluates its fields in the order written, so
+            // each field takes the same drawn values on every run.
+            TestRecord {
+                tag: TestValue::draw(d),
+                inner: build_inner(d),
+                customer_id: TestValue::draw(d),
+                $(
+                    $plain: TestValue::draw(d),
+                    $option: TestValue::draw(d),
+                    $($nullable: TestValue::draw(d),)?
+                )*
+            }
+        }
+
+        /// Returns the value of the field at `path` of `record`.
+        fn value_of<'r>(record: &'r TestRecord<'_>, path: &str) -> Cell<'r> {
+            match path {
+                "tag" => record.tag.cell(),
+                "inner.deep.x" => record.inner.deep.x.cell(),
+                "customerId" => record.customer_id.cell(),
+                $(
+                    stringify!($plain) => record.$plain.cell(),
+                    stringify!($option) => record.$option.cell(),
+                    $(stringify!($nullable) => record.$nullable.cell(),)?
+                )*
+                _ => panic!("`{path}` is no value field"),
+            }
+        }
     };
 }
 
@@ -165,6 +450,39 @@ pub(crate) fn every_value_field() -> Program {
         .map(|p| format!("{p} is None"))
         .collect::<Vec<_>>();
     program(&texts.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+proptest! {
+    /// Every column of a batch reads, at each record, the value of that
+    /// record's field, and marks a `None` or a missing `Nullable` as no value.
+    #[test]
+    fn each_column_reads_the_values_of_its_records(drawn in vec(drawn(), 0..200)) {
+        // The test builds a batch over drawn records and reads each column
+        // back.
+        //
+        // 1. It builds the records from the drawn values.
+        // 2. It plans a rule set that reads every value field, finds the
+        //    places and builds the batch.
+        // 3. It reads each column at each record and compares it with the
+        //    record's own field.
+
+        // 1. build the records
+        let records = drawn.iter().map(build).collect::<Vec<_>>();
+
+        // 2. build the batch
+        let program = every_value_field();
+        let places = FieldPlaces::<TestRecord<'_>>::find(program.fields()).expect("no rule reads a struct");
+        let batch = StructBatch::read(&places, &records);
+
+        // 3. compare each column with its records
+        for (field, column) in program.fields().paths().iter().zip(batch.columns()) {
+            let name = VALUE_PATHS.iter().find(|p| path(p) == *field).expect("every field is a value field");
+            let column = column.expect("the struct has every value field");
+            for (row, record) in records.iter().enumerate() {
+                prop_assert_eq!(read_back(&column, row), value_of(record, name), "{} of record {}", name, row);
+            }
+        }
+    }
 }
 
 /// An empty slice gives a batch of zero rows, with a column of zero rows for
