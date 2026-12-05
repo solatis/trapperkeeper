@@ -75,7 +75,7 @@ fn rule(id: u128, text: &str) -> Rule {
 }
 
 /// A bound rule set gives each record of a slice its outcome from the real
-/// engine.
+/// engine, and `evaluate_one` gives one record the outcome of its row.
 #[test]
 fn rules_over_a_slice_give_each_record_its_outcome() {
     let bound = BoundRules::<Order<'_>>::new(&[rule(1, "total > 10")]).expect("the rules bind");
@@ -89,6 +89,8 @@ fn rules_over_a_slice_give_each_record_its_outcome() {
         got,
         [Outcome::NotMatched, Outcome::Matched, Outcome::Matched]
     );
+    let one = bound.evaluate_one(&orders[1]);
+    assert_eq!(one.rules()[0].outcome(0), Outcome::Matched);
 }
 
 /// Binding refuses a rule that reads a nested struct as a value, with its

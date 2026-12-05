@@ -1,4 +1,5 @@
-//! A rule set bound for one struct type, with a call for a slice of structs.
+//! A rule set bound for one struct type, with a call for a slice of structs
+//! and a call for one struct.
 
 use std::fmt;
 
@@ -31,7 +32,7 @@ impl fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// A rule set planned and bound for the struct type `S`. It evaluates any
-/// slice of `S` and gives each rule's outcome per record.
+/// slice of `S`, or one `S`, and gives each rule's outcome per record.
 pub struct BoundRules<S> {
     // `FieldPlaces<S>` holds `S` only as `fn() -> S`, so the bound rules are
     // covariant in `S`. Rules bound for `Row<'static>` then evaluate rows that
@@ -84,6 +85,13 @@ impl<S: Fields> BoundRules<S> {
         self.bound
             .run(batch.rows(), &batch.columns())
             .expect("the columns of a slice of `S` match the bind")
+    }
+
+    /// Evaluates the rules over one struct. Record 0 of the result is its
+    /// outcome, which is the outcome it gets inside any batch (ADR-0037).
+    #[must_use]
+    pub fn evaluate_one(&self, record: &S) -> Outcomes {
+        self.evaluate(std::slice::from_ref(record))
     }
 }
 
