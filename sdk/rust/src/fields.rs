@@ -1,14 +1,14 @@
 //! The trait through which a struct type lists its fields, and the
 //! description of one field.
-// Temporary: only the tests find the places of fields, which read the
-// descriptions, until code outside the tests runs rules over a slice of
-// structs.
+// Temporary: only the tests read these descriptions, when they look up where
+// each field lies in a struct. Code outside the tests reads them once it runs
+// rules over a slice of structs.
 #![cfg_attr(not(test), expect(dead_code))]
 
 use crate::leaf::{Footprint, InPlaceValue, Leaf, LeafValue, NullableLeaf};
 
-/// How a field holds its leaf value: plain, as an `Option`, or as a
-/// `Nullable`.
+/// How a field holds its leaf value, a value with no fields of its own, such
+/// as a number or a text: plain, as an `Option`, or as a `Nullable`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Value {
     Plain(Leaf),
@@ -57,8 +57,9 @@ impl StructField {
         }
     }
 
-    /// Returns a field of type `Option<T>`. The adapter copies it once per
-    /// batch.
+    /// Returns a field of type `Option<T>`. Rust fixes no layout for
+    /// `Option<T>`, so the crate copies the field each time it reads a slice
+    /// of structs. A `Nullable` field costs no such copy.
     #[must_use]
     pub const fn option<T: LeafValue>(key: &'static str, offset: usize) -> Self {
         Self {
@@ -68,7 +69,8 @@ impl StructField {
         }
     }
 
-    /// Returns a field of type `Nullable<T>`. The adapter reads it in place.
+    /// Returns a field of type `Nullable<T>`. The crate reads it where it lies
+    /// in the slice of structs.
     #[must_use]
     pub const fn nullable<T: InPlaceValue>(key: &'static str, offset: usize) -> Self {
         Self {
@@ -96,9 +98,10 @@ impl StructField {
 ///
 /// For each `StructField` of `FIELDS`, `offset` is the offset in `Self` of a
 /// field of the type that the constructor names: `T` for `plain::<T>`,
-/// `Option<T>` for `option::<T>`, `Nullable<T>` for `nullable::<T>`, and for
-/// `nested` a type whose fields the given list describes under this same
-/// contract. Every listed field is aligned for its type, so a
+/// `Option<T>` for `option::<T>` and `Nullable<T>` for `nullable::<T>`. For
+/// `nested`, the field is a struct, and the list given to `nested` describes
+/// its fields under the same contract, with offsets from the start of the
+/// nested struct. Every listed field is aligned for its type, so a
 /// `#[repr(packed)]` struct can implement the trait only when each field it
 /// lists has an alignment of 1, such as a `u8` or a `bool`.
 /// `core::mem::offset_of!` gives the offset.
