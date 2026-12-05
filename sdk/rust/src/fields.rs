@@ -99,7 +99,8 @@ impl StructField {
 /// `Option<T>` for `option::<T>`, `Nullable<T>` for `nullable::<T>`, and for
 /// `nested` a type whose fields the given list describes under this same
 /// contract. Every listed field is aligned for its type, so a
-/// `#[repr(packed)]` struct cannot implement the trait.
+/// `#[repr(packed)]` struct can implement the trait only when each field it
+/// lists has an alignment of 1, such as a `u8` or a `bool`.
 /// `core::mem::offset_of!` gives the offset.
 pub unsafe trait Fields {
     const FIELDS: &'static [StructField];
