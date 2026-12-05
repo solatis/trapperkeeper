@@ -9,8 +9,9 @@ Pipelines hand over batches, and some hand over one record per call.
 ## Decision
 
 The batch call is the primary one, and the call for one record wraps it
-(owner, 2026-11-12). The bound program's call for one record passes a batch of
-one record to its batch call, which runs the same plan as any batch
+(owner, 2026-11-12). A bound program is a rule set that the engine has planned
+and bound for the column types of one source. Its call for one record passes a
+batch of one record to its batch call, which runs the same plan as any batch
 (`adr/0035`), and returns the same result type as the batch call (owner,
 2026-12-05). In the Rust SDK these are `BoundRules::evaluate_one` and
 `BoundRules::evaluate`, which return `Outcomes`. The default call of a sensor,
