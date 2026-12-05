@@ -126,8 +126,8 @@ mod tests {
     /// tests compile only when this holds for a struct that is neither.
     #[test]
     fn bound_rules_are_send_and_sync_for_any_struct() {
-        fn shared<T: Send + Sync>() {}
-        shared::<BoundRules<NotShared>>();
+        fn assert_send_and_sync<T: Send + Sync>() {}
+        assert_send_and_sync::<BoundRules<NotShared>>();
         drop(NotShared(Rc::new(0)).0);
     }
 }
