@@ -1,5 +1,6 @@
-//! The engine's columns over a slice of structs: numbers and booleans read in
-//! place, texts and `Option` values written once per batch.
+//! The engine's columns over a slice of structs, a batch. The adapter reads
+//! numbers and booleans in place. For texts and `Option` values it writes
+//! buffers that the batch owns, once per batch.
 // Temporary: only the tests build a `StructBatch`, until code outside the
 // tests runs rules over a slice of structs.
 #![cfg_attr(not(test), expect(dead_code))]
@@ -45,6 +46,8 @@ unsafe fn read_field(records: RecordMemory<'_>, place: Place) -> FieldColumn<'_>
 /// The columns of the fields that a rule set reads, over one slice of
 /// structs.
 pub(crate) struct StructBatch<'a> {
+    // A rule set may read no field that the struct has, and then no column
+    // holds the number of records.
     rows: usize,
     fields: Vec<Option<FieldColumn<'a>>>,
 }
@@ -53,6 +56,8 @@ impl<'a> StructBatch<'a> {
     /// Reads or copies the fields at `places` from `records`.
     pub(crate) fn read<S: Fields>(places: &FieldPlaces<S>, records: &'a [S]) -> Self {
         let memory = RecordMemory::of(records);
+        // `places` holds one place per field number, in that order, so the
+        // columns keep the order of the field numbers.
         let fields = places
             .places()
             .iter()
@@ -113,7 +118,8 @@ mod tests {
                 .find(|p| crate::tests::path(p) == *path)
                 .expect("every field is a value field");
             // The name of a test field says its shape: `o_` for an `Option`,
-            // and `p_string` and `p_str` for the plain texts.
+            // and `p_string` and `p_str` for the plain texts. `tag`,
+            // `inner.deep.x` and `customerId` are plain ints.
             let copied = key.starts_with("o_") || *key == "p_string" || *key == "p_str";
             let in_place = matches!(field, Some(FieldColumn::InPlace(_)));
             assert_eq!(in_place, !copied, "{key}");
