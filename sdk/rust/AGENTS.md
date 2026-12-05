@@ -5,8 +5,8 @@ type describes its fields through the unsafe trait `Fields`, and the crate
 builds the engine's columns over a slice of such structs. The adapter is the
 code that builds these columns, and a batch is one slice that it reads.
 `BoundRules` binds a rule set once per struct type and evaluates a slice of
-structs, or one struct, with it. The crate re-exports the engine types of its results, and it
-depends on the engine and on nothing of the server.
+structs, or one struct, with it. The crate re-exports the engine types that
+its results use, and it depends on the engine and on nothing of the server.
 
 **Map**:
 
@@ -49,5 +49,5 @@ depends on the engine and on nothing of the server.
 each type, so a new number type needs no line in `src/leaf.rs`. The tests in
 `src/tests.rs` need the type too: its case in `read_back`, its `TestValue`
 impl, through `test_ints!` for an int, and its line in `test_record!`. A new
-leaf type of another kind is an impl of `LeafValue` in `src/leaf.rs` and a field in
-the test struct of `src/tests.rs`.
+leaf type of another kind is an impl of `LeafValue` in `src/leaf.rs` and a
+field in the test struct of `src/tests.rs`.
