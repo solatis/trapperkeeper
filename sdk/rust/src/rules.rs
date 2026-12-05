@@ -97,7 +97,10 @@ impl<S: Fields> BoundRules<S> {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use super::BoundRules;
+    use crate::fields::{Fields, StructField};
     use crate::tests::TestRecord;
 
     /// Rules bound for records that borrow for `'static` serve records that
@@ -108,5 +111,23 @@ mod tests {
         r: &'r BoundRules<TestRecord<'static>>,
     ) -> &'r BoundRules<TestRecord<'a>> {
         r
+    }
+
+    /// A struct that is neither `Send` nor `Sync`, with no field that rules
+    /// read.
+    struct NotShared(Rc<u8>);
+
+    // SAFETY: the impl lists no field.
+    unsafe impl Fields for NotShared {
+        const FIELDS: &'static [StructField] = &[];
+    }
+
+    /// Bound rules are `Send` and `Sync` for any struct type. The crate's
+    /// tests compile only when this holds for a struct that is neither.
+    #[test]
+    fn bound_rules_are_send_and_sync_for_any_struct() {
+        fn shared<T: Send + Sync>() {}
+        shared::<BoundRules<NotShared>>();
+        drop(NotShared(Rc::new(0)).0);
     }
 }

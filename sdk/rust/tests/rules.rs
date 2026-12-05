@@ -6,10 +6,13 @@
 use std::collections::BTreeMap;
 use std::mem::offset_of;
 
+// The tests take the result types through the crate's re-exports, as a
+// pipeline does. A pipeline that builds a `Rule` in code still needs the
+// engine's `parse` and `Action`.
 use trapperkeeper::{
-    BoundRules, Fields, Outcome, Refused, Rule, Segment, StructField, StructValue,
+    BoundRules, Fields, Outcome, Outcomes, Refused, Rule, RuleOutcome, Segment, StructField,
+    StructValue, Unsupported,
 };
-use trapperkeeper_engine::plan::Unsupported;
 use trapperkeeper_engine::{Action, parse};
 use uuid::Uuid;
 
@@ -80,8 +83,8 @@ fn rule(id: u128, text: &str) -> Rule {
 fn rules_over_a_slice_give_each_record_its_outcome() {
     let bound = BoundRules::<Order<'_>>::new(&[rule(1, "total > 10")]).expect("the rules bind");
     let orders = [order(5.0), order(12.5), order(40.0)];
-    let outcomes = bound.evaluate(&orders);
-    let rule = &outcomes.rules()[0];
+    let outcomes: Outcomes = bound.evaluate(&orders);
+    let rule: &RuleOutcome = &outcomes.rules()[0];
     let got = (0..orders.len())
         .map(|row| rule.outcome(row))
         .collect::<Vec<_>>();
@@ -116,6 +119,16 @@ fn a_rule_set_that_cannot_run_is_refused() {
     ];
     for (name, rule, refused) in cases {
         let got = BoundRules::<Order<'_>>::new(&[rule]).err();
+        // `Refused` passes on the message of the error it wraps.
+        let wrapped = match &refused {
+            Refused::Unsupported(e) => e.to_string(),
+            Refused::StructValue(e) => e.to_string(),
+        };
+        assert_eq!(
+            got.as_ref().map(ToString::to_string),
+            Some(wrapped),
+            "{name}"
+        );
         assert_eq!(got, Some(refused), "{name}");
     }
 }
