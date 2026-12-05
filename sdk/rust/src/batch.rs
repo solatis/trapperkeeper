@@ -56,8 +56,9 @@ impl<'a> StructBatch<'a> {
     /// Reads or copies the fields at `places` from `records`.
     pub(crate) fn read<S: Fields>(places: &FieldPlaces<S>, records: &'a [S]) -> Self {
         let memory = RecordMemory::of(records);
-        // `places` holds one place per field number, in that order, so the
-        // columns keep the order of the field numbers.
+        // The engine's plan numbers each field that the rules read, and
+        // `places` holds one place per number, in that order. The columns
+        // keep that order, which is the order in which the engine takes them.
         let fields = places
             .places()
             .iter()
