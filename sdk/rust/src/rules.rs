@@ -88,9 +88,9 @@ impl<S: Fields> BoundRules<S> {
             .expect("the columns of a slice of `S` match the bind")
     }
 
-    /// Evaluates the rules over one struct. `outcome(0)` of each rule of the
-    /// result gives the struct's outcome, which is the outcome it gets inside
-    /// any batch (ADR-0037).
+    /// Evaluates the rules over one struct. For each rule of the result,
+    /// `outcome(0)` gives the struct's outcome, which is the outcome it gets
+    /// inside any batch (ADR-0037).
     #[must_use]
     pub fn evaluate_one(&self, record: &S) -> Outcomes {
         self.evaluate(std::slice::from_ref(record))
