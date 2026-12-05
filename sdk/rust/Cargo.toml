@@ -16,6 +16,8 @@ trapperkeeper-engine = { path = "../../engine" }
 [dev-dependencies]
 # proptest draws the records of the property tests (ADR-0018).
 proptest = "1"
+# The tests build the rules they plan, and a rule's id is a `Uuid`.
+uuid = "1"
 
 [lints]
 workspace = true

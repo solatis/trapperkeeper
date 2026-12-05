@@ -1,6 +1,6 @@
 //! The trait through which a struct type lists its fields, and the
 //! description of one field.
-#![expect(dead_code)]
+#![cfg_attr(not(test), expect(dead_code))]
 
 use crate::leaf::{Footprint, InPlaceValue, Leaf, LeafValue, NullableLeaf};
 

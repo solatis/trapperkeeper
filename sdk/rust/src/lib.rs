@@ -8,7 +8,10 @@
 #![feature(f16)]
 
 mod fields;
+mod layout;
 mod leaf;
+#[cfg(test)]
+mod tests;
 
 pub use fields::{Fields, StructField};
 pub use leaf::{InPlaceValue, LeafValue, Nullable};

@@ -1,0 +1,199 @@
+//! Finds the struct field of each field that a rule set reads, once per
+//! struct type.
+#![cfg_attr(not(test), expect(dead_code))]
+
+use std::fmt;
+use std::marker::PhantomData;
+use std::mem::{align_of, size_of};
+
+use trapperkeeper_engine::Segment;
+use trapperkeeper_engine::plan::{FieldNode, FieldTree};
+
+use crate::fields::{FieldKind, Fields, StructField, Value};
+
+/// Where a field that the rules read lies in a struct, and how the adapter
+/// reads it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Place {
+    pub(crate) offset: usize,
+    pub(crate) value: Value,
+}
+
+/// The error of `FieldPlaces::find`: a rule reads a nested struct as a value,
+/// such as `user is None` where `user` is a struct. The engine has no column
+/// for a struct.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StructValue {
+    pub(crate) path: Vec<Segment>,
+}
+
+impl fmt::Display for StructValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a rule reads the nested struct `")?;
+        for (i, segment) in self.path.iter().enumerate() {
+            match segment {
+                Segment::Key(key) if i == 0 => write!(f, "{key}")?,
+                Segment::Key(key) => write!(f, ".{key}")?,
+                Segment::Index(index) => write!(f, "[{index}]")?,
+            }
+        }
+        write!(f, "` as a value")
+    }
+}
+
+impl std::error::Error for StructValue {}
+
+/// Asserts in a debug build that the field at `place` lies inside `S` and is
+/// aligned for its type.
+fn debug_assert_fits<S>(place: Place) {
+    let field = place.value.footprint();
+    // The field's last byte must lie inside one struct, or the read of the
+    // last record runs past the slice.
+    debug_assert!(
+        place
+            .offset
+            .checked_add(field.size)
+            .is_some_and(|end| end <= size_of::<S>()),
+        "a field of {} bytes at offset {} of a struct of {} bytes",
+        field.size,
+        place.offset,
+        size_of::<S>()
+    );
+    // Both the offset and the alignment of `S` must suit the field's type,
+    // because a packed struct has alignment 1.
+    debug_assert!(
+        place.offset.is_multiple_of(field.align) && align_of::<S>() >= field.align,
+        "a field aligned to {} at offset {} of a struct aligned to {}",
+        field.align,
+        place.offset,
+        align_of::<S>()
+    );
+}
+
+/// Places the fields below `node` among `fields`, which lie at `base` in `S`,
+/// and recurses into each nested struct. `prefix` is the path from the root
+/// to `node`. Fails at a field that ends at a nested struct.
+fn place_children<S>(
+    node: &FieldNode,
+    fields: &'static [StructField],
+    base: usize,
+    prefix: &mut Vec<Segment>,
+    places: &mut [Option<Place>],
+) -> Result<(), StructValue> {
+    for (segment, child) in node.children() {
+        // No struct field is a list yet, so an index segment and every field
+        // below it keep `None`.
+        let Segment::Key(key) = segment else {
+            continue;
+        };
+        // A key that the struct lacks keeps `None`. Of two fields with one
+        // key, the rules read the first.
+        let Some(field) = fields.iter().find(|f| f.key == key) else {
+            continue;
+        };
+        let offset = base + field.offset;
+        match field.kind {
+            FieldKind::Value(value) => {
+                if let Some(number) = child.field() {
+                    let place = Place { offset, value };
+                    // A wrong offset that stays aligned passes the checks of
+                    // `Strided::from_raw`, so a debug build checks each placed
+                    // field against `S` itself.
+                    debug_assert_fits::<S>(place);
+                    places[number] = Some(place);
+                }
+                // The children of a leaf, such as `name.first` where `name` is
+                // a text, or `score.x` where `score` is a `Nullable`, have no
+                // field, so they keep `None`.
+            }
+            FieldKind::Struct(inner) => {
+                prefix.push(segment.clone());
+                if child.field().is_some() {
+                    return Err(StructValue {
+                        path: prefix.clone(),
+                    });
+                }
+                // The nested fields lie at the nested struct's own offset, so
+                // `user.address.city` lies at the sum of three offsets.
+                place_children::<S>(child, inner, offset, prefix, places)?;
+                prefix.pop();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The place in `S` of each field that a rule set reads, in the order of the
+/// field numbers, and `None` for a field that `S` does not have.
+pub(crate) struct FieldPlaces<S> {
+    places: Vec<Option<Place>>,
+    // Ties the places to the struct type whose offsets they hold, so a batch
+    // over a slice of another type does not compile.
+    struct_type: PhantomData<fn() -> S>,
+}
+
+impl<S: Fields> FieldPlaces<S> {
+    /// Finds the place in `S` of each field of `tree`. Fails at the first
+    /// field whose path ends at a nested struct.
+    pub(crate) fn find(tree: &FieldTree) -> Result<Self, StructValue> {
+        // A field that the walk does not reach keeps `None`, so the engine
+        // reads it as missing on every record.
+        let mut places = vec![None; tree.paths().len()];
+        place_children::<S>(tree.root(), S::FIELDS, 0, &mut Vec::new(), &mut places)?;
+        Ok(Self {
+            places,
+            struct_type: PhantomData,
+        })
+    }
+
+    /// Returns the place of each field, in the order of the field numbers.
+    pub(crate) fn places(&self) -> &[Option<Place>] {
+        &self.places
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::catch_unwind;
+
+    use super::{Place, debug_assert_fits};
+    use crate::fields::Value;
+    use crate::leaf::LeafValue;
+
+    /// A struct of 16 bytes, aligned to 4.
+    #[repr(C, align(4))]
+    struct Block([u8; 16]);
+
+    /// A place of a plain `T` at `offset`.
+    fn plain<T: LeafValue>(offset: usize) -> Place {
+        Place {
+            offset,
+            value: Value::Plain(T::LEAF),
+        }
+    }
+
+    /// A debug build panics on a placed field that runs past the end of the
+    /// struct, on a misaligned offset, and in a struct whose alignment is below
+    /// the field's.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_field_that_does_not_fit_fails_the_debug_check() {
+        // Each case fails one condition of the check alone.
+        let cases: [(&str, fn()); 3] = [
+            ("past_the_end", || {
+                debug_assert_fits::<Block>(plain::<u32>(16));
+            }),
+            ("misaligned_offset", || {
+                debug_assert_fits::<Block>(plain::<u32>(2));
+            }),
+            // A `[u8; 16]` holds a `u64` at offset 0, and its alignment of 1
+            // is below the 8 of a `u64`.
+            ("struct_aligned_below_the_field", || {
+                debug_assert_fits::<[u8; 16]>(plain::<u64>(0));
+            }),
+        ];
+        for (name, case) in cases {
+            assert!(catch_unwind(case).is_err(), "{name} passed the check");
+        }
+    }
+}
