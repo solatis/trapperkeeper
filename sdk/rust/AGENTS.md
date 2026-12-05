@@ -34,7 +34,10 @@ engine and on nothing of the server.
   ADR-0038.
 
 **How to**: build, lint and test with the commands in the root `AGENTS.md`.
-`cargo test -p trapperkeeper` runs this crate alone. A new number type is a
-line in the engine's `number_types!`, and nothing here changes. A new leaf
+`cargo test -p trapperkeeper` runs this crate alone. The engine's
+`number_types!` writes the impls of a new number type here. The tests in
+`src/tests.rs` need the type too: its case in `read_back`, its `TestValue`
+impl, through `test_ints!` for an int, and its line in `test_record!`. A new
+leaf
 type of another kind is an impl of `LeafValue` in `src/leaf.rs` and a field in
 the test struct of `src/tests.rs`.
