@@ -1,5 +1,7 @@
 //! The types of a struct field that has no fields of its own, how the adapter
-//! reads each of them, and `Nullable`.
+//! reads each of them, and `Nullable`. The adapter is the code of this crate
+//! that builds the engine's columns over a slice of structs, and a batch is
+//! one such slice.
 // Temporary: only the tests build a `StructBatch`, which calls the readers,
 // until code outside the tests runs rules over a slice of structs.
 #![cfg_attr(not(test), expect(dead_code))]
@@ -118,7 +120,8 @@ fn numbers_over_words<'b, C: Number>(words: &'b Words, marking: Marking<'b>) -> 
     // SAFETY: only `copy_option_numbers::<_, C>` pairs words with this
     // function for `C`, and it wrote them as `C`.
     let values = unsafe { words.values::<C>() };
-    // The mask has a byte for each value it was written with.
+    // `copy_option_numbers` writes one mask byte per value, so the row counts
+    // agree.
     Column::numbers(Strided::from_slice(values), marking).expect("one mask byte per value")
 }
 
@@ -147,8 +150,8 @@ impl Copied<'_> {
         let marking = self.mask.as_deref().map_or(Marking::Never, |m| {
             Marking::ByteMask(Strided::from_slice(m))
         });
-        // The mask has a byte for each value it was written with, so no
-        // constructor below meets another row count.
+        // Each writer writes one mask byte per value, so each constructor
+        // below gets equal row counts.
         match &self.values {
             CopiedValues::Numbers(words, column) => column(words, marking),
             CopiedValues::Booleans(words) => {
@@ -165,8 +168,8 @@ impl Copied<'_> {
     }
 }
 
-/// The size and the alignment of a field's type, which the debug check holds
-/// the field's offset to.
+/// The size and the alignment of a field's type, which `debug_assert_fits` in
+/// `layout.rs` holds the field's offset to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Footprint {
     pub(crate) size: usize,
@@ -183,10 +186,14 @@ impl Footprint {
     }
 }
 
-/// Reads a number or boolean field in place over a slice of records.
+/// Reads a number or boolean field in place, at the given offset of each
+/// record. A caller promises an aligned field of the reader's type at that
+/// offset of each record, and a record width that is a multiple of the
+/// field's alignment.
 pub(crate) type ReadInPlace = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Column<'a>;
 
-/// Writes a text field or an `Option` field once per batch.
+/// Writes a text field or an `Option` field at the given offset of each
+/// record once per batch, with the promise of `ReadInPlace`.
 pub(crate) type CopyField = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Copied<'a>;
 
 /// How the adapter reads a plain field: in place, or written once per batch.
@@ -206,6 +213,8 @@ pub struct Leaf {
     // Each function is a generic reader of this module, compiled for the leaf
     // type, so no match over the types runs per batch.
     pub(crate) read_plain: ReadPlain,
+    // Rust fixes no layout for `Option<T>`, so an `Option` is copied also
+    // where `T` is a number that a plain field reads in place.
     pub(crate) copy_option: CopyField,
 }
 
@@ -289,7 +298,7 @@ unsafe fn read_number<T, C: Number>(records: RecordMemory<'_>, offset: usize) ->
     // SAFETY: the caller's promise for `T` holds for `C`, as the note above
     // says.
     let values = unsafe { stride_field::<C>(records, offset) };
-    // The values and the marking `Never` cover one run, so no row count can
+    // The marking `Never` fits any number of rows, so the row counts cannot
     // differ.
     Column::numbers(values, Marking::Never).expect("`Never` fits any column")
 }
@@ -303,7 +312,7 @@ unsafe fn read_bool(records: RecordMemory<'_>, offset: usize) -> Column<'_> {
     // SAFETY: a `bool` is one byte that holds 0 or 1, which is a valid `u8`,
     // and the caller promises one at `offset` of each record.
     let values = unsafe { stride_field::<u8>(records, offset) };
-    // The values and the marking `Never` cover one run, so no row count can
+    // The marking `Never` fits any number of rows, so the row counts cannot
     // differ.
     Column::booleans(Booleans::Bytes(values), Marking::Never).expect("`Never` fits any column")
 }
@@ -352,7 +361,11 @@ unsafe fn read_nullable_bool(records: RecordMemory<'_>, offset: usize) -> Column
 }
 
 /// Writes a piece per record for a `String` or `&str` field and leaves each
-/// text's bytes where they are.
+/// text's bytes where they are. A piece is the engine's pair of the address
+/// and the length of one text.
+///
+/// `T` is `String` or `&'static str`. The `'static` bound leaves the lifetime
+/// of the records free, so the function fits `CopyField`.
 ///
 /// # Safety
 ///
@@ -493,9 +506,10 @@ macro_rules! in_place_number {
     };
 }
 
-// Writes the impls for each number type of the engine, which the engine reads
-// as itself, from the list that `number_types!` hands over. So a number type
-// added to the engine reaches this crate.
+// Writes the impls for each number type in the list that `number_types!`
+// hands over, so a number type added to the engine reaches this crate. The
+// engine reads each of these types as itself. The pattern takes the whole form
+// of the list, and the body uses only the types.
 macro_rules! engine_numbers {
     (
         ($d:tt)
@@ -509,7 +523,9 @@ macro_rules! engine_numbers {
 
 trapperkeeper_engine::number_types!(engine_numbers);
 
-// `isize` and `usize` read as the int of the same width.
+// `isize` and `usize` read as the int of the same width. A target whose
+// pointers have another width gets no impl, so a field of either type does not
+// compile there.
 #[cfg(target_pointer_width = "64")]
 in_place_number!(isize, i64);
 #[cfg(target_pointer_width = "64")]
@@ -538,8 +554,9 @@ impl InPlaceValue for bool {
     };
 }
 
-// A text writes pieces per batch and has no `InPlaceValue`, because Rust fixes
-// no layout for `String` or `&str`.
+// Rust fixes no layout for `String` or `&str`, so the adapter writes a piece
+// for each text once per batch. A text type has no `InPlaceValue`, so it
+// cannot be the value of a `Nullable`.
 impl sealed::Sealed for String {}
 
 impl LeafValue for String {
