@@ -271,10 +271,9 @@ impl<'a> Texts<'a> for Views<'a> {
 
 /// The address and the length of the bytes of one text, which stays where the
 /// source holds it. The Rust SDK writes a run of pieces from the `String` and
-/// `&str` fields of a slice of structs, and the texts' bytes stay where they
-/// are. A piece that foreign code writes into memory must keep the promise of
-/// `Piece::from_raw`, because `Strided::from_raw` requires that every piece it
-/// reads is a valid one.
+/// `&str` fields of a slice of structs. A piece that foreign code writes into
+/// memory must keep the promise of `Piece::from_raw`, because
+/// `Strided::from_raw` requires that every piece it reads is a valid one.
 // `repr(C)` fixes the layout, because Rust does not fix the layout of a `&str`,
 // and an adapter in another language writes pieces too.
 #[repr(C)]
