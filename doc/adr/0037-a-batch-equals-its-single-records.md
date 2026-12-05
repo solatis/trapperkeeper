@@ -10,7 +10,8 @@ Pipelines hand over batches, and some hand over one record per call.
 
 The batch call is the primary one, and the call for one record wraps it
 (owner, 2026-11-12). A bound program is a rule set that the engine has planned
-and bound for the column types of one source. Its call for one record passes a
+and bound for the column types of one source of records, such as one struct
+type of a Rust pipeline. Its call for one record passes a
 batch of one record to its batch call, which runs the same plan as any batch
 (`adr/0035`), and returns the same result type as the batch call (owner,
 2026-12-05). In the Rust SDK these are `BoundRules::evaluate_one` and
