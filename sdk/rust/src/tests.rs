@@ -467,9 +467,10 @@ pub(crate) fn every_value_field() -> Program {
 proptest! {
     /// Every column of a batch reads, at each record, the value of that
     /// record's field, and marks a `None` or a missing `Nullable` as no value.
-    /// A slice of one record reads the same value at row 0. The engine's own
-    /// tests show that a batch gives each record the outcome it gets alone,
-    /// so one struct also gets its batch outcome.
+    /// A slice of one record reads the same value at row 0. The engine's test
+    /// `a_batch_gives_each_record_its_outcome_alone` shows that equal column
+    /// values give equal outcomes in a batch and alone, so one struct also
+    /// gets its batch outcome.
     #[test]
     fn each_column_reads_the_values_of_its_records(drawn in vec(drawn(), 0..200)) {
         // The test builds a batch over drawn records, and a batch over each
