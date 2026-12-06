@@ -145,9 +145,10 @@ impl StructField {
         }
     }
 
-    /// Returns a field of type `Nullable<S>` for a struct `S`. The crate reads
-    /// the numbers and booleans under it where they lie in the slice of
-    /// structs.
+    /// Returns a field of type `Nullable<S>` for a struct `S`. Where no
+    /// `Option` struct lies above it, the crate reads the numbers and
+    /// booleans under it where they lie in the slice of structs, and copies
+    /// its other fields as it copies them outside a `Nullable`.
     #[must_use]
     pub const fn nullable_nested<S: Fields>(key: &'static str, offset: usize) -> Self {
         Self {
