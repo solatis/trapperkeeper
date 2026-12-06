@@ -18,7 +18,7 @@ pub(crate) struct Place {
     pub(crate) value: Value,
 }
 
-/// Writes `path` in the form a rule writes it, such as `user.tags[0]`.
+/// Writes `path` in the form a rule writes it, such as `user.address.city`.
 pub(crate) fn write_path(f: &mut fmt::Formatter<'_>, path: &[Segment]) -> fmt::Result {
     for (i, segment) in path.iter().enumerate() {
         match segment {
