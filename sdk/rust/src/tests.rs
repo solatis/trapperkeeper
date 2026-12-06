@@ -647,7 +647,8 @@ proptest! {
 /// each field. The address of an empty slice dangles. A number or boolean
 /// column reads its values where they lie in the records, at an offset from
 /// that address, and in a debug build `Strided::from_raw` asserts that the
-/// column's first address is aligned.
+/// column's first address is aligned. Building the columns of the empty slice
+/// runs that assertion for each number and boolean field.
 #[test]
 fn an_empty_slice_has_columns_of_no_rows() {
     let program = every_value_field();
@@ -677,9 +678,9 @@ fn a_path_to_a_nested_struct_is_refused() {
 }
 
 /// A key the struct lacks, an index segment, an index below a list and a path
-/// past a leaf each get no place, the offset and type that `find` records for
-/// a field of the struct, and the field beside them keeps its place. Such a
-/// field reads as missing, as a record without the field reads in a source
+/// past a leaf each get no place, and the field beside them keeps its place.
+/// A place is the offset and the type that `find` records for a field of the
+/// struct. A field without a place reads as missing, as a record without the field reads in a source
 /// whose schema varies. A nested struct read as a value is refused instead,
 /// because the engine has no column for a struct.
 #[test]
