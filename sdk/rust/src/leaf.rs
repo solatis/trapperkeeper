@@ -260,7 +260,9 @@ pub(crate) fn mark_missing(mask: &mut [u8], missing: impl Iterator<Item = u8>) {
 }
 
 /// Returns the byte mask that marks a row missing where `mask` or `missing`
-/// marks it, two masks of one byte per row, either of which may be absent.
+/// marks it, two masks of one byte per value of a copy, either of which may
+/// be absent. `read_field` builds `missing` over the records that the copy
+/// reads, so both masks cover the same rows.
 fn merge_masks(mask: Option<Vec<u8>>, missing: Option<Vec<u8>>) -> Option<Vec<u8>> {
     match (mask, missing) {
         (Some(mut mask), Some(missing)) => {
@@ -268,8 +270,6 @@ fn merge_masks(mask: Option<Vec<u8>>, missing: Option<Vec<u8>>) -> Option<Vec<u8
             Some(mask)
         }
         (mask, None) => mask,
-        // `read_field` builds `missing` over the records that the copy reads,
-        // so it holds one byte per value of the copy.
         (None, missing) => missing,
     }
 }
@@ -883,13 +883,15 @@ where
 {
     // The function reads each row's list twice: once for its length and once
     // for its elements. The engine then searches every list of the batch in
-    // one element column. It prepares the comparison of a search such as
-    // `"vip" in tags` once for each chunk of `CHUNK_ROWS` rows, where a column
-    // per record would need it once per record.
+    // one element column. The engine evaluates a batch in chunks of its
+    // constant `CHUNK_ROWS`, 2048 rows, and it prepares the comparison of a
+    // search such as `"vip" in tags` once per chunk, where a column per record
+    // would need it once per record.
     //
     // 1. It walks the rows and writes the offsets and the mask of the rows
-    //    without a list. It runs first, because it counts the elements,
-    //    and the count sizes the buffers of the second pass.
+    //    without a list. It runs first, because it counts the elements, and
+    //    `copy_leaves` sizes the element buffers of the second pass from the
+    //    count.
     // 2. It walks the rows again and writes the elements of every list end to
     //    end through the writer of the leaf type. The second walk reads the
     //    lists again, so that no list of slices is kept between the walks.
