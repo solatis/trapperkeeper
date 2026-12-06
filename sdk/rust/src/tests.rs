@@ -195,13 +195,18 @@ impl<'a> TestValue<'a> for &'a str {
     }
 }
 
+/// Draws an `Option` from a flag and a value.
+fn draw_option<'a, T>(d: &mut Draw<'a>, draw: impl FnOnce(&mut Draw<'a>) -> T) -> Option<T> {
+    // The value is drawn also for a `None`, so that the fields after it take
+    // the same words whatever the flag.
+    let present = d.flag();
+    let value = draw(d);
+    present.then_some(value)
+}
+
 impl<'a, T: TestValue<'a>> TestValue<'a> for Option<T> {
     fn draw(d: &mut Draw<'a>) -> Self {
-        // The value is drawn also for a `None`, so that the fields after it
-        // take the same words whatever the flag.
-        let present = d.flag();
-        let value = T::draw(d);
-        present.then_some(value)
+        draw_option(d, T::draw)
     }
 
     fn cell(&self) -> Cell<'_> {
@@ -346,13 +351,6 @@ trait TestStruct: Sized {
     /// Returns the value of the field at `path` below the struct, such as
     /// `n_pair.p_u32` of a `Shell`.
     fn cell_at(&self, path: &str) -> Cell<'_>;
-}
-
-/// Draws an `Option` from a flag and a value, as `Option`'s `TestValue` does.
-fn draw_option<'a, T>(d: &mut Draw<'a>, draw: impl FnOnce(&mut Draw<'a>) -> T) -> Option<T> {
-    let present = d.flag();
-    let value = draw(d);
-    present.then_some(value)
 }
 
 /// Returns the value of the field at `path` below `s`, which is missing where
