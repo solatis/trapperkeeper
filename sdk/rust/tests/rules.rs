@@ -144,8 +144,8 @@ fn a_rule_reads_a_field_under_a_missing_struct() {
         }),
         ..order(1.0, &[])
     };
-    // The missing address holds "Lyon" as its filler, so the rule matches
-    // where the adapter reads the filler as a value.
+    // The missing address holds "Lyon" as its filler, so an adapter that read
+    // the filler as a value would match this order.
     let not_shipped = Order {
         shipping: Nullable::none_with(Address {
             city: "Lyon".to_owned(),
