@@ -133,6 +133,8 @@ impl<'a> StructBatch<'a> {
 
 #[cfg(test)]
 mod tests {
+    use trapperkeeper_engine::column::{AnyOffsets, Column, Kind, List, Marking};
+
     use super::{FieldColumn, StructBatch};
     use crate::layout::FieldPlaces;
     use crate::tests::{TestRecord, VALUE_PATHS, every_value_field};
@@ -163,5 +165,51 @@ mod tests {
             let in_place = matches!(field, Some(FieldColumn::InPlace(_)));
             assert_eq!(in_place, !copied, "{key}");
         }
+    }
+
+    /// Returns whether `column` has a mask, a marking other than `Never`.
+    fn has_mask(column: &Column<'_>) -> bool {
+        let (Kind::Ints(_, marking)
+        | Kind::Floats(_, marking)
+        | Kind::Booleans(_, marking)
+        | Kind::Text(_, marking)
+        | Kind::List(_, marking)) = column.kind();
+        !matches!(marking, Marking::Never)
+    }
+
+    /// A column has a mask where its field can be missing, and the element
+    /// column of a list has one where its elements can be missing. A mask of
+    /// zeros reads like no mask, so the property test over the values cannot
+    /// see a mask that should not be there.
+    #[test]
+    fn only_values_that_can_be_missing_have_a_mask() {
+        let program = every_value_field();
+        let places =
+            FieldPlaces::<TestRecord<'_>>::find(program.fields()).expect("no rule reads a struct");
+        // Whether a column has a mask does not depend on the records, so the
+        // batch reads none.
+        let batch = StructBatch::read(&places, &[]);
+        batch.with_columns(|columns| {
+            for (path, column) in program.fields().paths().iter().zip(columns) {
+                let key = VALUE_PATHS
+                    .iter()
+                    .find(|p| crate::tests::path(p) == *path)
+                    .expect("every field is a value field");
+                let column = column.as_ref().expect("the struct has every value field");
+                // A key that starts with `o` is an `Option` of a value or of a
+                // list, and a key that starts with `n` is a `Nullable`.
+                let can_miss = key.starts_with('o') || key.starts_with('n');
+                assert_eq!(has_mask(column), can_miss, "{key}");
+                if let Kind::List(List::Offsets(AnyOffsets::U64(lists)), _) = column.kind() {
+                    // The lists `le_` and `ole_` hold `Option` elements.
+                    let elements_can_miss = key.starts_with("le_") || key.starts_with("ole_");
+                    assert_eq!(
+                        has_mask(lists.storage()),
+                        elements_can_miss,
+                        "elements of {key}"
+                    );
+                }
+            }
+        });
     }
 }
