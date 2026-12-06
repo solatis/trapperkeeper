@@ -29,7 +29,8 @@ impl Value {
     }
 }
 
-/// What a struct field holds: a leaf value, or a nested struct.
+/// What a struct field holds: a value that a rule reads whole, such as a leaf
+/// value or a list, or a nested struct.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FieldKind {
     Value(Value),
