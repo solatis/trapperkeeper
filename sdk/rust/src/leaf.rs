@@ -560,26 +560,25 @@ fn write_booleans<'a, E: MaybeLeaf<Leaf = bool> + 'a>(
     }
 }
 
-/// Writes a piece per text and leaves each text's bytes where they are, with
-/// a byte mask where `E` can miss. A piece is the engine's pair of the address
-/// and the length of one text.
-fn write_texts<'a, E>(values: impl Iterator<Item = &'a E>) -> Copied<'a>
+/// Writes a piece for each of the `len` texts of `values` and leaves each
+/// text's bytes where they are, with a byte mask where `E` can miss. A piece
+/// is the engine's pair of the address and the length of one text.
+fn write_texts<'a, E>(len: usize, values: impl Iterator<Item = &'a E>) -> Copied<'a>
 where
     E: MaybeLeaf + 'a,
     E::Leaf: AsRef<str>,
 {
-    let mut mask = empty_mask(E::CAN_MISS, values.size_hint().0);
-    let pieces = values
-        .map(|v| {
-            let text = v.leaf();
-            if let Some(m) = &mut mask {
-                m.push(u8::from(text.is_none()));
-            }
-            // The mask marks a missing text as no value, and the empty text
-            // only fills its row.
-            Piece::new(text.map_or("", AsRef::as_ref))
-        })
-        .collect();
+    let mut mask = empty_mask(E::CAN_MISS, len);
+    let mut pieces = Vec::with_capacity(len);
+    pieces.extend(values.map(|v| {
+        let text = v.leaf();
+        if let Some(m) = &mut mask {
+            m.push(u8::from(text.is_none()));
+        }
+        // The mask marks a missing text as no value, and the empty text only
+        // fills its row.
+        Piece::new(text.map_or("", AsRef::as_ref))
+    }));
     Copied {
         values: CopiedValues::Pieces(pieces),
         mask,
@@ -897,10 +896,10 @@ impl LeafValue for String {
 
 impl CopyLeaves for String {
     fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
-        _: usize,
+        len: usize,
         values: impl Iterator<Item = &'a E>,
     ) -> Copied<'a> {
-        write_texts(values)
+        write_texts(len, values)
     }
 }
 
@@ -922,10 +921,10 @@ impl LeafValue for &str {
 
 impl CopyLeaves for &str {
     fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
-        _: usize,
+        len: usize,
         values: impl Iterator<Item = &'a E>,
     ) -> Copied<'a> {
-        write_texts(values)
+        write_texts(len, values)
     }
 }
 
