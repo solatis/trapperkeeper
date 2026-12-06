@@ -367,7 +367,7 @@ mod tests {
     /// place, and a field under two or more flags gets a mask that the batch
     /// writes.
     #[test]
-    fn only_a_field_with_two_flags_gets_a_written_mask() {
+    fn only_a_field_with_two_or_more_flags_gets_a_written_mask() {
         let program = every_value_field();
         let places =
             FieldPlaces::<TestRecord<'_>>::find(program.fields()).expect("no rule reads a struct");
