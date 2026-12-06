@@ -1,16 +1,19 @@
 //! The trait through which a struct type lists its fields, and the
 //! description of one field.
 
-use crate::leaf::{Footprint, InPlaceValue, Leaf, LeafValue, NullableLeaf};
+use crate::leaf::{Footprint, InPlaceValue, Leaf, LeafList, LeafValue, ListValue, NullableLeaf};
 
-/// How a field holds its leaf value: plain, as an `Option`, or as a
-/// `Nullable`. A leaf value has no fields of its own, such as a number or a
+/// How a field holds what a rule reads as one value: a leaf value plain, as an
+/// `Option` or as a `Nullable`, or a list of leaf values plain or as an
+/// `Option`. A leaf value has no fields of its own, such as a number or a
 /// text.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Value {
     Plain(Leaf),
     Option(Leaf),
     Nullable(NullableLeaf),
+    List(LeafList),
+    OptionList(LeafList),
 }
 
 impl Value {
@@ -20,6 +23,8 @@ impl Value {
             Self::Plain(l) => l.plain,
             Self::Option(l) => l.option,
             Self::Nullable(n) => n.footprint,
+            Self::List(l) => l.plain,
+            Self::OptionList(l) => l.option,
         }
     }
 }
@@ -77,6 +82,29 @@ impl StructField {
         }
     }
 
+    /// Returns a list field of type `L`, such as `Vec<u32>`, `&[String]` or
+    /// `Vec<Option<f64>>`, which rules read as `key`. The crate copies its
+    /// elements each time it reads a slice of structs.
+    #[must_use]
+    pub const fn list<L: ListValue>(key: &'static str, offset: usize) -> Self {
+        Self {
+            key,
+            offset,
+            kind: FieldKind::Value(Value::List(L::LIST)),
+        }
+    }
+
+    /// Returns a list field of type `Option<L>`, where `None` means that the
+    /// record has no list.
+    #[must_use]
+    pub const fn option_list<L: ListValue>(key: &'static str, offset: usize) -> Self {
+        Self {
+            key,
+            offset,
+            kind: FieldKind::Value(Value::OptionList(L::LIST)),
+        }
+    }
+
     /// Returns a nested struct at `offset`, whose own fields are `fields`.
     #[must_use]
     pub const fn nested(key: &'static str, offset: usize, fields: &'static [StructField]) -> Self {
@@ -95,7 +123,8 @@ impl StructField {
 ///
 /// For each `StructField` of `FIELDS`, `offset` is the offset in `Self` of a
 /// field of the type that the constructor names: `T` for `plain::<T>`,
-/// `Option<T>` for `option::<T>` and `Nullable<T>` for `nullable::<T>`. For
+/// `Option<T>` for `option::<T>`, `Nullable<T>` for `nullable::<T>`, `L` for
+/// `list::<L>` and `Option<L>` for `option_list::<L>`. For
 /// `nested`, the field is a struct, and the list given to `nested` describes
 /// its fields under the same contract, with offsets from the start of the
 /// nested struct. Every listed field is aligned for its type, so a

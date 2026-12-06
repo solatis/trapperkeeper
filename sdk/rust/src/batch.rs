@@ -1,24 +1,26 @@
 //! The engine's columns over a slice of structs, a batch. The adapter reads
-//! numbers and booleans in place. For texts and `Option` values it writes
-//! buffers that the batch owns, once per batch.
+//! numbers and booleans in place. For texts, `Option` values and lists it
+//! writes buffers that the batch owns, once per batch.
 
 use trapperkeeper_engine::column::Column;
 
 use crate::fields::{Fields, Value};
 use crate::layout::{FieldPlaces, Place};
-use crate::leaf::{Copied, ReadPlain, RecordMemory};
+use crate::leaf::{Copied, CopiedList, ReadPlain, RecordMemory};
 
-/// The column of one field of a batch: read in place from the slice, or built
-/// from what the batch wrote.
+/// The column of one field of a batch: read in place from the slice, built
+/// from what the batch wrote, or a list over the elements that the batch
+/// wrote.
 enum FieldColumn<'a> {
     InPlace(Column<'a>),
     Copied(Copied<'a>),
+    List(CopiedList<'a>),
 }
 
 /// Reads or copies the field at `place` of each record. A number or a
 /// boolean, plain or `Nullable`, is read in place. Rust fixes no layout for
 /// `String`, `&str` or `Option<T>`, so every text and every `Option` is
-/// written once per batch.
+/// written once per batch, and every list is copied once per batch.
 ///
 /// # Safety
 ///
@@ -37,6 +39,10 @@ unsafe fn read_field(records: RecordMemory<'_>, place: Place) -> FieldColumn<'_>
         Value::Option(leaf) => FieldColumn::Copied(unsafe { (leaf.copy_option)(records, at) }),
         // SAFETY: the caller promises the field.
         Value::Nullable(n) => FieldColumn::InPlace(unsafe { (n.read)(records, at) }),
+        // SAFETY: the caller promises the field.
+        Value::List(list) => FieldColumn::List(unsafe { (list.copy)(records, at) }),
+        // SAFETY: the caller promises the field.
+        Value::OptionList(list) => FieldColumn::List(unsafe { (list.copy_option)(records, at) }),
     }
 }
 
@@ -79,18 +85,49 @@ impl<'a> StructBatch<'a> {
         self.rows
     }
 
-    /// Returns one column per field of the rule set, in the order of the field
-    /// numbers, and `None` for a field that the struct does not have.
-    pub(crate) fn columns(&self) -> Vec<Option<Column<'_>>> {
-        self.fields
+    /// Builds one column per field of the rule set, in the order of the field
+    /// numbers and `None` for a field that the struct does not have, and
+    /// passes them to `f`.
+    pub(crate) fn with_columns<R>(&self, f: impl FnOnce(&[Option<Column<'_>>]) -> R) -> R {
+        // A list column borrows its element column for as long as the list
+        // column lives, so the function builds the element columns first, in
+        // a local that outlives the call of `f`.
+        //
+        // 1. It builds the element column of each list field.
+        // 2. It builds the column of each field, a list column over the
+        //    element column of step 1 where the field is a list.
+        // 3. It passes the columns to `f`.
+
+        // 1. build the element columns
+        let elements = self
+            .fields
             .iter()
-            .map(|field| {
+            .map(|field| match field {
+                Some(FieldColumn::List(list)) => Some(list.all_elements()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+
+        // 2. build the columns
+        let columns = self
+            .fields
+            .iter()
+            .zip(&elements)
+            .map(|(field, element)| {
                 field.as_ref().map(|f| match f {
                     FieldColumn::InPlace(column) => *column,
                     FieldColumn::Copied(copied) => copied.column(),
+                    // Step 1 built an element column for each list field, so
+                    // `element` holds one here.
+                    FieldColumn::List(list) => {
+                        list.column(element.as_ref().expect("a list field has its elements"))
+                    }
                 })
             })
-            .collect()
+            .collect::<Vec<_>>();
+
+        // 3. pass the columns
+        f(&columns)
     }
 }
 
@@ -101,7 +138,7 @@ mod tests {
     use crate::tests::{TestRecord, VALUE_PATHS, every_value_field};
 
     /// Each number and boolean field, plain or `Nullable`, is read in place,
-    /// and each text and `Option` field is written per batch.
+    /// and each text, `Option` and list field is written per batch.
     #[test]
     fn only_numbers_and_booleans_plain_or_nullable_are_read_in_place() {
         let program = every_value_field();
@@ -115,10 +152,14 @@ mod tests {
                 .iter()
                 .find(|p| crate::tests::path(p) == *path)
                 .expect("every field is a value field");
-            // The name of a test field says its shape: `o_` for an `Option`,
-            // and `p_string` and `p_str` for the plain texts. `tag`,
-            // `inner.deep.x` and `customerId` are plain ints.
-            let copied = key.starts_with("o_") || *key == "p_string" || *key == "p_str";
+            // The name of a test field says its shape: a key that starts with
+            // `o` is an `Option` or an `Option` of a list, a key that starts
+            // with `l` is a list, and `p_string` and `p_str` are the plain
+            // texts. `tag`, `inner.deep.x` and `customerId` are plain ints.
+            let copied = key.starts_with('o')
+                || key.starts_with('l')
+                || *key == "p_string"
+                || *key == "p_str";
             let in_place = matches!(field, Some(FieldColumn::InPlace(_)));
             assert_eq!(in_place, !copied, "{key}");
         }

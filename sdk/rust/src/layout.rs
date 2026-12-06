@@ -92,8 +92,8 @@ fn place_children<S>(
     places: &mut [Option<Place>],
 ) -> Result<(), StructValue> {
     for (segment, child) in node.children() {
-        // No struct field is a list yet, so an index segment and every field
-        // below it keep `None`.
+        // An index segment selects an element of a list, and a struct has no
+        // elements, so the segment and every field below it keep `None`.
         let Segment::Key(key) = segment else {
             continue;
         };
@@ -117,9 +117,9 @@ fn place_children<S>(
                     // inside it.
                     places[number] = Some(place);
                 }
-                // The children of a leaf, such as `name.first` where `name` is
-                // a text, or `score.x` where `score` is a `Nullable`, have no
-                // field, so they keep `None`.
+                // The children of a value have no field and keep `None`, such
+                // as `name.first` where `name` is a text and `tags[0]` where
+                // `tags` is a list.
             }
             FieldKind::Struct(inner) => {
                 let path = [prefix, std::slice::from_ref(segment)].concat();

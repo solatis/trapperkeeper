@@ -12,7 +12,7 @@ use std::mem::offset_of;
 // engine's `parse` and `Action`.
 use trapperkeeper::{
     BoundRules, Fields, Outcome, Outcomes, Refused, Rule, RuleOutcome, Segment, StructField,
-    StructValue, Unsupported,
+    StructValue, Unbindable, Unsupported,
 };
 use trapperkeeper_engine::{Action, parse};
 use uuid::Uuid;
@@ -30,14 +30,17 @@ unsafe impl Fields for Address {
 }
 
 /// An order as a pipeline might hold it. Two keys differ from the Rust names,
-/// as rules written for another SDK name them. The rules read only `total`
-/// and `address`, so the other fields only show that a struct with a renamed
-/// key, a text and an `Option` describes its fields and binds.
+/// as rules written for another SDK name them. The rules read only `total`,
+/// `tags`, `labels` and `address`, so the other fields only show that a
+/// struct with a renamed key, a text and an `Option` describes its fields and
+/// binds.
 struct Order<'a> {
     customer_id: u64,
     total: f64,
     kind: &'a str,
     note: Option<String>,
+    tags: Vec<String>,
+    labels: Vec<String>,
     address: Address,
 }
 
@@ -49,17 +52,22 @@ unsafe impl<'a> Fields for Order<'a> {
         StructField::plain::<f64>("total", offset_of!(Self, total)),
         StructField::plain::<&'a str>("type", offset_of!(Self, kind)),
         StructField::option::<String>("note", offset_of!(Self, note)),
+        StructField::list::<Vec<String>>("tags", offset_of!(Self, tags)),
+        StructField::list::<Vec<String>>("labels", offset_of!(Self, labels)),
         StructField::nested("address", offset_of!(Self, address), Address::FIELDS),
     ];
 }
 
-/// Returns an order with the given total, and fixed values elsewhere.
-fn order(total: f64) -> Order<'static> {
+/// Returns an order with the given total and tags, and fixed values
+/// elsewhere.
+fn order(total: f64, tags: &[&str]) -> Order<'static> {
     Order {
         customer_id: 7,
         total,
         kind: "retail",
         note: None,
+        tags: tags.iter().map(|&t| t.to_owned()).collect(),
+        labels: Vec::new(),
         address: Address {
             city: "Lyon".to_owned(),
         },
@@ -84,7 +92,7 @@ fn rule(id: u128, text: &str) -> Rule {
 #[test]
 fn rules_over_a_slice_give_each_record_its_outcome() {
     let bound = BoundRules::<Order<'_>>::new(&[rule(1, "total > 10")]).expect("the rules bind");
-    let orders = [order(5.0), order(12.5), order(40.0)];
+    let orders = [order(5.0, &[]), order(12.5, &[]), order(40.0, &[])];
     let outcomes: Outcomes = bound.evaluate(&orders);
     let rule: &RuleOutcome = &outcomes.rules()[0];
     let got = (0..orders.len())
@@ -98,11 +106,35 @@ fn rules_over_a_slice_give_each_record_its_outcome() {
     assert_eq!(one.rules()[0].outcome(0), Outcome::Matched);
 }
 
+/// The real engine searches a list field of a struct through the bound rule
+/// set.
+#[test]
+fn a_rule_searches_a_list_field() {
+    let bound =
+        BoundRules::<Order<'_>>::new(&[rule(1, r#""vip" in tags"#)]).expect("the rules bind");
+    let orders = [
+        order(1.0, &[]),
+        order(1.0, &["vip"]),
+        order(1.0, &["new", "vip"]),
+    ];
+    let outcomes = bound.evaluate(&orders);
+    let got = (0..orders.len())
+        .map(|row| outcomes.rules()[0].outcome(row))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        got,
+        [Outcome::NotMatched, Outcome::Matched, Outcome::Matched]
+    );
+}
+
 /// Binding refuses a rule that reads a nested struct as a value, and the error
-/// names the struct's path. Binding also refuses a rule that the engine cannot
-/// run, and the error names the rule.
+/// names the struct's path. Binding refuses a rule that the engine cannot
+/// run, and the error names the rule. Binding refuses a rule that compares or
+/// searches two fields whose types the engine cannot handle, and the error
+/// names the paths of both fields.
 #[test]
 fn a_rule_set_that_cannot_run_is_refused() {
+    let tags = || vec![Segment::Key("tags".to_owned())];
     let cases = [
         (
             "nested_struct_as_value",
@@ -119,6 +151,24 @@ fn a_rule_set_that_cannot_run_is_refused() {
             Refused::Unsupported(Unsupported {
                 rule_id: Uuid::from_u128(2),
                 key: "add",
+            }),
+        ),
+        (
+            "list_as_its_own_needle",
+            // The rule searches `tags` for itself, so both paths are `tags`.
+            rule(3, "tags in tags"),
+            Refused::Unbindable(Unbindable {
+                left: tags(),
+                right: tags(),
+            }),
+        ),
+        (
+            "two_lists_compared",
+            // Bind names the left operand of the comparison first.
+            rule(4, "tags == labels"),
+            Refused::Unbindable(Unbindable {
+                left: tags(),
+                right: vec![Segment::Key("labels".to_owned())],
             }),
         ),
     ];

@@ -19,7 +19,7 @@ mod tests;
 
 pub use fields::{Fields, StructField};
 pub use layout::StructValue;
-pub use leaf::{InPlaceValue, LeafValue, Nullable};
+pub use leaf::{InPlaceValue, LeafValue, ListValue, Nullable};
 pub use rules::{BoundRules, Refused, Unbindable};
 // A pipeline reads the outcomes and the errors of a bound rule set without
 // naming the engine crate.

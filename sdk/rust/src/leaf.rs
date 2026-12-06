@@ -1,12 +1,15 @@
 //! The types of a struct field that has no fields of its own, how the adapter
-//! reads each of them, and `Nullable`. The adapter is the code of this crate
-//! that builds the engine's columns over a slice of structs, and a batch is
-//! one such slice.
+//! reads each of them, and `Nullable`. The module also holds the list types
+//! and the copy of their elements. The adapter is the code of this crate that
+//! builds the engine's columns over a slice of structs, and a batch is one
+//! such slice.
 
 use std::marker::PhantomData;
 use std::mem::{align_of, offset_of, size_of};
 
-use trapperkeeper_engine::column::{Booleans, Column, Marking, Number, Piece, Strided, Text};
+use trapperkeeper_engine::column::{
+    AnyOffsets, Booleans, Column, List, Marking, Number, Offsets, Piece, Strided, Text,
+};
 
 /// The memory of a slice of records whose type the caller no longer names:
 /// the address of the first record, the width of a record and the number of
@@ -83,9 +86,18 @@ pub(crate) struct Words {
 
 impl Words {
     /// Writes the first `len` of `values` as `C`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `len` values of `C` take more bytes than a `usize` counts.
     fn write<C: Copy>(len: usize, values: impl Iterator<Item = C>) -> Self {
         const { assert!(align_of::<C>() <= align_of::<u64>()) };
-        let mut buffer = vec![0u64; (len * size_of::<C>()).div_ceil(size_of::<u64>())];
+        // The number of list elements in a batch is not bounded by memory, and
+        // a wrapped size would allocate too few words for the writes below.
+        let bytes = len
+            .checked_mul(size_of::<C>())
+            .expect("the values of a batch take at most `usize::MAX` bytes");
+        let mut buffer = vec![0u64; bytes.div_ceil(size_of::<u64>())];
         let out = buffer.as_mut_ptr().cast::<C>();
         let mut written = 0;
         // The loop writes at most `len` values, whatever `values` holds. Where
@@ -138,8 +150,8 @@ pub(crate) enum CopiedValues<'a> {
     Pieces(Vec<Piece<'a>>),
 }
 
-/// What a batch wrote for one field, and the byte mask of the `None` records
-/// where the field is an `Option`.
+/// What a batch wrote for one field or for the elements of one list field,
+/// and the byte mask of the missing values where they can be missing.
 pub(crate) struct Copied<'a> {
     values: CopiedValues<'a>,
     mask: Option<Vec<u8>>,
@@ -168,6 +180,52 @@ impl Copied<'_> {
                     .expect("one mask byte per piece")
             }
         }
+    }
+}
+
+/// What a batch wrote for one list field: the elements of all its lists end
+/// to end, one offset per record and one more, and the byte mask of the
+/// records that hold no list.
+pub(crate) struct CopiedList<'a> {
+    all_elements: Copied<'a>,
+    // Record `i` holds the elements from `offsets[i]` to `offsets[i + 1]`.
+    offsets: Vec<u64>,
+    mask: Option<Vec<u8>>,
+}
+
+impl CopiedList<'_> {
+    /// Returns the column of the elements of all lists, which `column`
+    /// borrows.
+    pub(crate) fn all_elements(&self) -> Column<'_> {
+        self.all_elements.column()
+    }
+
+    /// Returns the list column over `elements`, the column that
+    /// `all_elements()` returned for this list.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `elements` holds another number of rows than this list's
+    /// elements.
+    pub(crate) fn column<'b>(&'b self, elements: &'b Column<'b>) -> Column<'b> {
+        // An element column with fewer rows would let the engine slice past
+        // its end, and the check costs one comparison per batch.
+        assert_eq!(
+            self.offsets.last().copied(),
+            u64::try_from(elements.rows()).ok(),
+            "the element column holds the elements of this list"
+        );
+        // SAFETY: the offsets start at 0 and never decrease, and the assert
+        // above holds the last to the element count. Any rows of a column are
+        // valid elements.
+        let offsets = unsafe { Offsets::new(&self.offsets, elements) };
+        // A list field that is no `Option` has no mask, and each of its rows
+        // has a list.
+        let marking = self.mask.as_deref().map_or(Marking::Never, |m| {
+            Marking::ByteMask(Strided::from_slice(m))
+        });
+        Column::list(List::Offsets(AnyOffsets::U64(offsets)), marking)
+            .expect("one mask byte per record")
     }
 }
 
@@ -200,6 +258,10 @@ pub(crate) type ReadInPlace = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Colu
 /// states.
 pub(crate) type CopyField = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Copied<'a>;
 
+/// Copies a list field once per batch, at the given offset of each record. A
+/// caller makes the promise that `ReadInPlace` states.
+pub(crate) type CopyList = for<'a> unsafe fn(RecordMemory<'a>, usize) -> CopiedList<'a>;
+
 /// How the adapter reads a plain field: in place, or written once per batch.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ReadPlain {
@@ -231,8 +293,20 @@ pub struct NullableLeaf {
     pub(crate) read: ReadInPlace,
 }
 
+/// How the adapter reads one list type, plain or as an `Option`: its
+/// footprint in each shape and the function that copies it in each.
+/// `ListValue::LIST` is the only way to get one.
+#[derive(Debug, Clone, Copy)]
+pub struct LeafList {
+    pub(crate) plain: Footprint,
+    pub(crate) option: Footprint,
+    pub(crate) copy: CopyList,
+    pub(crate) copy_option: CopyList,
+}
+
 mod sealed {
-    /// Seals `LeafValue`, so that only this crate lists the leaf types.
+    /// Seals `LeafValue` and `ListValue`, so that only this crate lists the
+    /// leaf types and the list types.
     pub trait Sealed {}
 }
 
@@ -246,6 +320,12 @@ pub trait LeafValue: sealed::Sealed {
 /// these can be the value of a `Nullable`.
 pub trait InPlaceValue: LeafValue + Copy + Default {
     const NULLABLE: NullableLeaf;
+}
+
+/// A type that a list field can hold: `Vec<T>`, `&[T]`, `Vec<Option<T>>` or
+/// `&[Option<T>]`, for a leaf type `T`.
+pub trait ListValue: sealed::Sealed {
+    const LIST: LeafList;
 }
 
 /// A number or a boolean that may be missing. A struct that holds its
@@ -364,8 +444,8 @@ unsafe fn read_nullable_bool(records: RecordMemory<'_>, offset: usize) -> Column
     Column::booleans(Booleans::Bytes(values), Marking::ByteMask(flags)).expect("one flag per value")
 }
 
-/// A field type that may hold no leaf value: a leaf `T`, which always holds
-/// one, or `Option<T>`.
+/// A field or list element type that may hold no leaf value: a leaf `T`,
+/// which always holds one, or `Option<T>`.
 trait MaybeLeaf {
     type Leaf;
     /// Whether some value of the type holds no leaf, so that its column needs
@@ -539,8 +619,172 @@ where
     E::Leaf::copy_leaves(records.len(), fields)
 }
 
-// Writes the impls of `LeafValue`, `CopyLeaves` and `InPlaceValue` for the
-// number type `$t`, which the engine reads as its number type `$c`.
+/// A list field type as the adapter reads it: `Vec<E>`, `&[E]`, or an
+/// `Option` of either.
+trait ListForm {
+    type Element: MaybeLeaf;
+    /// Whether a record can hold no list, so that the column needs a mask.
+    const CAN_MISS: bool;
+    /// Returns the elements of the list, or `None` where the record holds no
+    /// list.
+    fn record_elements(&self) -> Option<&[Self::Element]>;
+}
+
+impl<E: MaybeLeaf> ListForm for Vec<E> {
+    type Element = E;
+    const CAN_MISS: bool = false;
+
+    fn record_elements(&self) -> Option<&[E]> {
+        Some(self)
+    }
+}
+
+impl<E: MaybeLeaf> ListForm for &[E] {
+    type Element = E;
+    const CAN_MISS: bool = false;
+
+    fn record_elements(&self) -> Option<&[E]> {
+        Some(self)
+    }
+}
+
+impl<E: MaybeLeaf> ListForm for Option<Vec<E>> {
+    type Element = E;
+    const CAN_MISS: bool = true;
+
+    fn record_elements(&self) -> Option<&[E]> {
+        self.as_deref()
+    }
+}
+
+impl<E: MaybeLeaf> ListForm for Option<&[E]> {
+    type Element = E;
+    const CAN_MISS: bool = true;
+
+    fn record_elements(&self) -> Option<&[E]> {
+        *self
+    }
+}
+
+/// Copies the list field of type `L` at `offset` of each record once per
+/// batch: the elements of all lists end to end, and one offset per record.
+///
+/// `L` is `'static` so that the function fits `CopyList`, as at `copy_field`.
+///
+/// # Panics
+///
+/// Panics when the lists hold more elements than a `usize` counts.
+///
+/// # Safety
+///
+/// Each record holds an `L` at `offset`, aligned for `L`.
+unsafe fn copy_list<L>(records: RecordMemory<'_>, offset: usize) -> CopiedList<'_>
+where
+    L: ListForm + 'static,
+    <L::Element as MaybeLeaf>::Leaf: CopyLeaves,
+{
+    // The function reads each record's list twice: once for its length and
+    // once for its elements. The engine then reads every list of the batch
+    // from one element column, so it builds the test of a literal once per
+    // chunk where a column per record would build it once per record.
+    //
+    // 1. It walks the records and writes one offset per record, the sum of
+    //    the lengths before it, and the mask of the records without a list.
+    //    The last offset is the element count, which sizes the buffers of the
+    //    second pass. It sums the lengths as a `usize` with checked
+    //    arithmetic, because records can borrow one slice many times, so the
+    //    count is not bounded by memory.
+    // 2. It walks the records again and writes the elements of every list end
+    //    to end through the writer of the leaf type.
+    let lists = move || {
+        (0..records.len()).map(move |row| {
+            // SAFETY: `row` is below the number of records, and the caller
+            // promises an `L` at `offset`.
+            unsafe { field_at::<L>(records, row, offset) }.record_elements()
+        })
+    };
+
+    // 1. write the offsets and the mask
+    let mut offsets = Vec::with_capacity(records.len() + 1);
+    offsets.push(0);
+    let mut mask = L::CAN_MISS.then(|| Vec::with_capacity(records.len()));
+    let mut count = 0usize;
+    for list in lists() {
+        if let Some(m) = &mut mask {
+            m.push(u8::from(list.is_none()));
+        }
+        count = count
+            .checked_add(list.map_or(0, <[_]>::len))
+            .expect("the lists of a batch hold at most `usize::MAX` elements");
+        offsets.push(u64::try_from(count).expect("a `u64` holds every `usize`"));
+    }
+
+    // 2. write the elements end to end
+    // A record without a list adds no element, so its two offsets are equal.
+    let elements = lists().flat_map(Option::unwrap_or_default);
+    CopiedList {
+        all_elements: <L::Element as MaybeLeaf>::Leaf::copy_leaves(count, elements),
+        offsets,
+        mask,
+    }
+}
+
+// Writes the four impls of `ListValue` for the leaf type `$t`, whose copiers
+// read the field as `$static`. `$static` is `$t` itself, except for `&str`,
+// which the copiers read as `&'static str`.
+macro_rules! list_values {
+    ($t:ty, $static:ty) => {
+        impl sealed::Sealed for Vec<$t> {}
+
+        impl ListValue for Vec<$t> {
+            const LIST: LeafList = LeafList {
+                plain: Footprint::of::<Self>(),
+                option: Footprint::of::<Option<Self>>(),
+                copy: copy_list::<Vec<$static>>,
+                copy_option: copy_list::<Option<Vec<$static>>>,
+            };
+        }
+
+        impl sealed::Sealed for Vec<Option<$t>> {}
+
+        impl ListValue for Vec<Option<$t>> {
+            const LIST: LeafList = LeafList {
+                plain: Footprint::of::<Self>(),
+                option: Footprint::of::<Option<Self>>(),
+                copy: copy_list::<Vec<Option<$static>>>,
+                copy_option: copy_list::<Option<Vec<Option<$static>>>>,
+            };
+        }
+
+        impl sealed::Sealed for &[$t] {}
+
+        // A slice of any lifetime has the layout of a `'static` one, so the
+        // copiers of both slice impls read it as `&'static [..]`.
+        impl ListValue for &[$t] {
+            const LIST: LeafList = LeafList {
+                plain: Footprint::of::<Self>(),
+                option: Footprint::of::<Option<Self>>(),
+                copy: copy_list::<&'static [$static]>,
+                copy_option: copy_list::<Option<&'static [$static]>>,
+            };
+        }
+
+        impl sealed::Sealed for &[Option<$t>] {}
+
+        impl ListValue for &[Option<$t>] {
+            const LIST: LeafList = LeafList {
+                plain: Footprint::of::<Self>(),
+                option: Footprint::of::<Option<Self>>(),
+                copy: copy_list::<&'static [Option<$static>]>,
+                copy_option: copy_list::<Option<&'static [Option<$static>]>>,
+            };
+        }
+    };
+}
+
+// Writes the impls of `LeafValue`, `CopyLeaves`, `InPlaceValue` and
+// `ListValue` for the number type `$t`, which the engine reads as its number
+// type `$c`.
 macro_rules! in_place_number {
     ($t:ty, $c:ty) => {
         impl sealed::Sealed for $t {}
@@ -570,6 +814,8 @@ macro_rules! in_place_number {
                 read: read_nullable_number::<$t, $c>,
             };
         }
+
+        list_values!($t, $t);
     };
 }
 
@@ -623,6 +869,8 @@ impl CopyLeaves for bool {
     }
 }
 
+list_values!(bool, bool);
+
 impl InPlaceValue for bool {
     const NULLABLE: NullableLeaf = NullableLeaf {
         footprint: Footprint::of::<Nullable<bool>>(),
@@ -653,6 +901,8 @@ impl CopyLeaves for String {
     }
 }
 
+list_values!(String, String);
+
 impl sealed::Sealed for &str {}
 
 impl LeafValue for &str {
@@ -673,5 +923,33 @@ impl CopyLeaves for &str {
         values: impl Iterator<Item = &'a E>,
     ) -> Copied<'a> {
         write_texts(values)
+    }
+}
+
+list_values!(&str, &'static str);
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use super::Words;
+
+    /// `Words::write` panics before it takes a value when `len` values take
+    /// more bytes than a `usize` counts.
+    #[test]
+    fn words_refuse_a_size_past_a_usize() {
+        let taken = Cell::new(false);
+        let values = std::iter::repeat_with(|| {
+            taken.set(true);
+            0u64
+        });
+        // A `u64` takes 8 bytes, so a quarter of `usize::MAX` values take
+        // twice the bytes that a `usize` counts.
+        let written = catch_unwind(AssertUnwindSafe(|| {
+            Words::write::<u64>(usize::MAX / 4, values)
+        }));
+        assert!(written.is_err(), "the size wrapped");
+        assert!(!taken.get(), "a value was taken");
     }
 }

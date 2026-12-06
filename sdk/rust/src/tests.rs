@@ -1,8 +1,9 @@
 //! The tests of the adapter over `TestRecord`. A leaf type is the type of a
 //! field with no fields of its own. `TestRecord` has a field of each leaf
 //! type, plain and as `Option`, a `Nullable` of each number and boolean type,
-//! a field whose key differs from its Rust name, and a struct nested two deep.
-//! The rule sets come from the engine's `parse` and `plan`.
+//! four list fields of each leaf type, a field whose key differs from its Rust
+//! name, and a struct nested two deep. The rule sets come from the engine's
+//! `parse` and `plan`.
 //!
 //! The property test compares each column with the values of the fields of
 //! its records, so a wrong offset shows at its field and its record.
@@ -12,7 +13,9 @@ use std::mem::{offset_of, size_of};
 
 use proptest::collection::vec;
 use proptest::prelude::*;
-use trapperkeeper_engine::column::{Booleans, Column, Floats, Ints, Kind, Marking, Text, Texts};
+use trapperkeeper_engine::column::{
+    AnyOffsets, Booleans, Column, Floats, Ints, Kind, List, Marking, Text, Texts,
+};
 use trapperkeeper_engine::plan::{Program, plan};
 use trapperkeeper_engine::{Action, Rule, Segment, parse};
 use uuid::Uuid;
@@ -25,7 +28,8 @@ use crate::leaf::{InPlaceValue, Nullable};
 /// The values drawn for one record. The fields take them in their order: a
 /// number takes the next word, a boolean the next flag and a text the next
 /// text. An `Option` or a `Nullable` field first takes a flag, which says
-/// whether it holds a value.
+/// whether it holds a value. A list takes a word for its length and then its
+/// elements.
 #[derive(Debug, Clone)]
 pub(crate) struct Drawn {
     words: Vec<u64>,
@@ -33,16 +37,19 @@ pub(crate) struct Drawn {
     texts: Vec<String>,
 }
 
-/// More words and flags than `TestRecord` has fields.
-const DRAWS: usize = 64;
+/// More words and flags than the fields of `TestRecord` take. The fields take
+/// at most 264 words, most of them for the lists of numbers, which take up to
+/// four words each.
+const DRAWS: usize = 320;
 
 /// Draws the values of one record.
 fn drawn() -> impl Strategy<Value = Drawn> {
     (
         vec(any::<u64>(), DRAWS),
         vec(any::<bool>(), DRAWS),
-        // One text for each of `p_string`, `o_string`, `p_str` and `o_str`.
-        vec(any::<String>(), 4),
+        // One text for each of `p_string`, `o_string`, `p_str` and `o_str`,
+        // and three for each of the eight lists of texts.
+        vec(any::<String>(), 28),
     )
         .prop_map(|(words, flags, texts)| Drawn {
             words,
@@ -76,7 +83,7 @@ impl<'a> Draw<'a> {
     }
 
     fn text(&mut self) -> &'a String {
-        self.texts.next().expect("four texts cover the text fields")
+        self.texts.next().expect("28 texts cover the text fields")
     }
 }
 
@@ -90,6 +97,7 @@ pub(crate) enum Cell<'a> {
     Float(u64),
     Bool(bool),
     Text(&'a str),
+    List(Vec<Cell<'a>>),
 }
 
 /// A field type that the test draws and compares. `'a` is the lifetime of the
@@ -194,6 +202,19 @@ impl<'a, T: TestValue<'a>> TestValue<'a> for Option<T> {
     }
 }
 
+impl<'a, T: TestValue<'a>> TestValue<'a> for Vec<T> {
+    fn draw(d: &mut Draw<'a>) -> Self {
+        // A list holds 0 to 3 elements, so empty lists and lists of several
+        // elements both come up often.
+        let len = d.word() % 4;
+        (0..len).map(|_| T::draw(d)).collect()
+    }
+
+    fn cell(&self) -> Cell<'_> {
+        Cell::List(self.iter().map(T::cell).collect())
+    }
+}
+
 // `get` returns the value as an owned copy, and `cell` borrows that copy for a
 // moment. The bound lets `T` give a cell for any such borrow.
 impl<'a, T: InPlaceValue + for<'b> TestValue<'b>> TestValue<'a> for Nullable<T> {
@@ -215,7 +236,7 @@ impl<'a, T: InPlaceValue + for<'b> TestValue<'b>> TestValue<'a> for Nullable<T> 
             Cell::Int(i) => Cell::Int(i),
             Cell::Float(f) => Cell::Float(f),
             Cell::Bool(b) => Cell::Bool(b),
-            Cell::Missing | Cell::Text(_) => {
+            Cell::Missing | Cell::Text(_) | Cell::List(_) => {
                 unreachable!("a `Nullable` holds a number or a boolean")
             }
         })
@@ -259,8 +280,14 @@ fn read_back<'c>(column: &Column<'c>, row: usize) -> Cell<'c> {
         Kind::Text(Text::Pieces(pieces), _) => {
             Cell::Text(std::str::from_utf8(Texts::get(pieces, row)).expect("a piece holds UTF-8"))
         }
-        // The adapter builds booleans of one byte each and texts as pieces,
-        // and no bit-packed booleans, other text layouts or lists.
+        Kind::List(List::Offsets(AnyOffsets::U64(lists)), _) => Cell::List(
+            lists
+                .range(row)
+                .map(|i| read_back(lists.storage(), i))
+                .collect(),
+        ),
+        // The adapter builds booleans of one byte each, texts as pieces and
+        // lists over `u64` offsets, and no column of another layout.
         _ => panic!("the adapter builds no column of this layout"),
     }
 }
@@ -312,12 +339,18 @@ fn build_inner(d: &mut Draw<'_>) -> Inner {
 // Writes `TestRecord`, its `Fields` impl, the list of the paths of its value
 // fields, `build`, which builds a record from drawn values, and `value_of`,
 // which reads the field at a path of a record. Each line names a leaf type
-// and the Rust names of its plain field, its `Option` field and, for a number
-// or a boolean, its `Nullable` field. Each field's key is its Rust name.
+// and the Rust names of its plain field, its `Option` field, its four list
+// fields `Vec<T>`, `Option<Vec<T>>`, `Vec<Option<T>>` and
+// `Option<Vec<Option<T>>>` and, for a number or a boolean, its `Nullable`
+// field. Each field's key is its Rust name.
 macro_rules! test_record {
     (
         <$lt:lifetime>
-        $($leaf:ty => $plain:ident, $option:ident $(, $nullable:ident)?;)*
+        $(
+            $leaf:ty => $plain:ident, $option:ident,
+            $list:ident, $option_list:ident, $list_options:ident, $option_list_options:ident
+            $(, $nullable:ident)?;
+        )*
     ) => {
         /// A record with a field of each leaf type in each shape. The leading
         /// `tag` puts `inner` at an offset other than 0.
@@ -330,6 +363,10 @@ macro_rules! test_record {
             $(
                 pub(crate) $plain: $leaf,
                 pub(crate) $option: Option<$leaf>,
+                pub(crate) $list: Vec<$leaf>,
+                pub(crate) $option_list: Option<Vec<$leaf>>,
+                pub(crate) $list_options: Vec<Option<$leaf>>,
+                pub(crate) $option_list_options: Option<Vec<Option<$leaf>>>,
                 $(pub(crate) $nullable: Nullable<$leaf>,)?
             )*
         }
@@ -345,6 +382,19 @@ macro_rules! test_record {
                 $(
                     StructField::plain::<$leaf>(stringify!($plain), offset_of!(Self, $plain)),
                     StructField::option::<$leaf>(stringify!($option), offset_of!(Self, $option)),
+                    StructField::list::<Vec<$leaf>>(stringify!($list), offset_of!(Self, $list)),
+                    StructField::option_list::<Vec<$leaf>>(
+                        stringify!($option_list),
+                        offset_of!(Self, $option_list),
+                    ),
+                    StructField::list::<Vec<Option<$leaf>>>(
+                        stringify!($list_options),
+                        offset_of!(Self, $list_options),
+                    ),
+                    StructField::option_list::<Vec<Option<$leaf>>>(
+                        stringify!($option_list_options),
+                        offset_of!(Self, $option_list_options),
+                    ),
                     $(StructField::nullable::<$leaf>(
                         stringify!($nullable),
                         offset_of!(Self, $nullable),
@@ -359,7 +409,15 @@ macro_rules! test_record {
             "tag",
             "inner.deep.x",
             "customerId",
-            $(stringify!($plain), stringify!($option), $(stringify!($nullable),)?)*
+            $(
+                stringify!($plain),
+                stringify!($option),
+                stringify!($list),
+                stringify!($option_list),
+                stringify!($list_options),
+                stringify!($option_list_options),
+                $(stringify!($nullable),)?
+            )*
         ];
 
         /// Builds a record from the values of `drawn`.
@@ -374,6 +432,10 @@ macro_rules! test_record {
                 $(
                     $plain: TestValue::draw(d),
                     $option: TestValue::draw(d),
+                    $list: TestValue::draw(d),
+                    $option_list: TestValue::draw(d),
+                    $list_options: TestValue::draw(d),
+                    $option_list_options: TestValue::draw(d),
                     $($nullable: TestValue::draw(d),)?
                 )*
             }
@@ -388,6 +450,10 @@ macro_rules! test_record {
                 $(
                     stringify!($plain) => record.$plain.cell(),
                     stringify!($option) => record.$option.cell(),
+                    stringify!($list) => record.$list.cell(),
+                    stringify!($option_list) => record.$option_list.cell(),
+                    stringify!($list_options) => record.$list_options.cell(),
+                    stringify!($option_list_options) => record.$option_list_options.cell(),
                     $(stringify!($nullable) => record.$nullable.cell(),)?
                 )*
                 _ => panic!("`{path}` is no value field"),
@@ -398,22 +464,22 @@ macro_rules! test_record {
 
 test_record! {
     <'a>
-    i8 => p_i8, o_i8, n_i8;
-    i16 => p_i16, o_i16, n_i16;
-    i32 => p_i32, o_i32, n_i32;
-    i64 => p_i64, o_i64, n_i64;
-    u8 => p_u8, o_u8, n_u8;
-    u16 => p_u16, o_u16, n_u16;
-    u32 => p_u32, o_u32, n_u32;
-    u64 => p_u64, o_u64, n_u64;
-    isize => p_isize, o_isize, n_isize;
-    usize => p_usize, o_usize, n_usize;
-    f16 => p_f16, o_f16, n_f16;
-    f32 => p_f32, o_f32, n_f32;
-    f64 => p_f64, o_f64, n_f64;
-    bool => p_bool, o_bool, n_bool;
-    String => p_string, o_string;
-    &'a str => p_str, o_str;
+    i8 => p_i8, o_i8, l_i8, ol_i8, le_i8, ole_i8, n_i8;
+    i16 => p_i16, o_i16, l_i16, ol_i16, le_i16, ole_i16, n_i16;
+    i32 => p_i32, o_i32, l_i32, ol_i32, le_i32, ole_i32, n_i32;
+    i64 => p_i64, o_i64, l_i64, ol_i64, le_i64, ole_i64, n_i64;
+    u8 => p_u8, o_u8, l_u8, ol_u8, le_u8, ole_u8, n_u8;
+    u16 => p_u16, o_u16, l_u16, ol_u16, le_u16, ole_u16, n_u16;
+    u32 => p_u32, o_u32, l_u32, ol_u32, le_u32, ole_u32, n_u32;
+    u64 => p_u64, o_u64, l_u64, ol_u64, le_u64, ole_u64, n_u64;
+    isize => p_isize, o_isize, l_isize, ol_isize, le_isize, ole_isize, n_isize;
+    usize => p_usize, o_usize, l_usize, ol_usize, le_usize, ole_usize, n_usize;
+    f16 => p_f16, o_f16, l_f16, ol_f16, le_f16, ole_f16, n_f16;
+    f32 => p_f32, o_f32, l_f32, ol_f32, le_f32, ole_f32, n_f32;
+    f64 => p_f64, o_f64, l_f64, ol_f64, le_f64, ole_f64, n_f64;
+    bool => p_bool, o_bool, l_bool, ol_bool, le_bool, ole_bool, n_bool;
+    String => p_string, o_string, l_string, ol_string, le_string, ole_string;
+    &'a str => p_str, o_str, l_str, ol_str, le_str, ole_str;
 }
 
 /// Plans one rule per text and returns the program. Each rule's id is its
@@ -466,8 +532,9 @@ pub(crate) fn every_value_field() -> Program {
 
 proptest! {
     /// Every column of a batch reads, at each record, the value of that
-    /// record's field, and marks a `None` or a missing `Nullable` as no value.
-    /// A slice of one record reads the same value at row 0. The engine's test
+    /// record's field, and marks a `None`, a missing `Nullable`, a `None`
+    /// list and a `None` element as no value. A slice of one record reads the
+    /// same value at row 0. The engine's test
     /// `a_batch_gives_each_record_its_outcome_alone` shows that equal column
     /// values give equal outcomes in a batch and alone, so one struct also
     /// gets its batch outcome.
@@ -480,7 +547,9 @@ proptest! {
         // 2. It builds the batch for a rule set that reads every value field.
         // 3. For each record, it reads each column at the record's row, and
         //    the column of a slice of that record alone at row 0, and
-        //    compares both with the record's own field.
+        //    compares both with the record's own field. The columns exist only
+        //    inside the closures of `with_columns`, so each check returns its
+        //    error through both closures.
 
         // 1. build the records
         let records = drawn.iter().map(build).collect::<Vec<_>>();
@@ -489,22 +558,87 @@ proptest! {
         let program = every_value_field();
         let places = FieldPlaces::<TestRecord<'_>>::find(program.fields()).expect("no rule reads a struct");
         let batch = StructBatch::read(&places, &records);
-        let columns = batch.columns();
 
         // 3. compare the columns with the records
-        for (row, record) in records.iter().enumerate() {
-            let one = StructBatch::read(&places, std::slice::from_ref(record));
-            // The paths and both lists of columns follow the field numbers, so
-            // the zip pairs each path with its own columns.
-            let fields = program.fields().paths().iter().zip(columns.iter().zip(one.columns()));
-            for (field, (column, single)) in fields {
-                let name = VALUE_PATHS.iter().find(|p| path(p) == *field).expect("every field is a value field");
-                let column = column.as_ref().expect("the struct has every value field");
-                let single = single.expect("the struct has every value field");
-                prop_assert_eq!(read_back(column, row), value_of(record, name), "{} of record {}", name, row);
-                prop_assert_eq!(read_back(&single, 0), value_of(record, name), "{} alone, record {}", name, row);
+        batch.with_columns(|columns| -> Result<(), TestCaseError> {
+            for (row, record) in records.iter().enumerate() {
+                let one = StructBatch::read(&places, std::slice::from_ref(record));
+                one.with_columns(|singles| -> Result<(), TestCaseError> {
+                    // The paths and both lists of columns follow the field
+                    // numbers, so the zip pairs each path with its own columns.
+                    let fields = program.fields().paths().iter().zip(columns.iter().zip(singles));
+                    for (field, (column, single)) in fields {
+                        let name = VALUE_PATHS.iter().find(|p| path(p) == *field).expect("every field is a value field");
+                        let column = column.as_ref().expect("the struct has every value field");
+                        let single = single.as_ref().expect("the struct has every value field");
+                        prop_assert_eq!(read_back(column, row), value_of(record, name), "{} of record {}", name, row);
+                        prop_assert_eq!(read_back(single, 0), value_of(record, name), "{} alone, record {}", name, row);
+                    }
+                    Ok(())
+                })?;
             }
-        }
+            Ok(())
+        })?;
+    }
+}
+
+/// A record of the four forms of a slice field, each borrowing a list field of
+/// a `TestRecord`.
+struct SliceRecord<'a> {
+    s_u16: &'a [u16],
+    os_str: Option<&'a [&'a str]>,
+    se_f64: &'a [Option<f64>],
+    ose_bool: Option<&'a [Option<bool>]>,
+}
+
+// SAFETY: `offset_of!` gives the offset of each field, and the constructor of
+// each names the field's type.
+unsafe impl<'a> Fields for SliceRecord<'a> {
+    const FIELDS: &'static [StructField] = &[
+        StructField::list::<&'a [u16]>("s_u16", offset_of!(Self, s_u16)),
+        StructField::option_list::<&'a [&'a str]>("os_str", offset_of!(Self, os_str)),
+        StructField::list::<&'a [Option<f64>]>("se_f64", offset_of!(Self, se_f64)),
+        StructField::option_list::<&'a [Option<bool>]>("ose_bool", offset_of!(Self, ose_bool)),
+    ];
+}
+
+/// Pairs the key of each field of `SliceRecord` with the key of the field of
+/// `TestRecord` that it borrows.
+const BORROWED: [(&str, &str); 4] = [
+    ("s_u16", "l_u16"),
+    ("os_str", "ol_str"),
+    ("se_f64", "le_f64"),
+    ("ose_bool", "ole_bool"),
+];
+
+proptest! {
+    /// A slice field of each form reads the same column as the `Vec` field
+    /// that it borrows.
+    #[test]
+    fn slice_fields_read_as_the_vecs_they_borrow(drawn in vec(drawn(), 0..50)) {
+        let records = drawn.iter().map(build).collect::<Vec<_>>();
+        let slices = records
+            .iter()
+            .map(|r| SliceRecord {
+                s_u16: &r.l_u16,
+                os_str: r.ol_str.as_deref(),
+                se_f64: &r.le_f64,
+                ose_bool: r.ole_bool.as_deref(),
+            })
+            .collect::<Vec<_>>();
+        let texts = BORROWED.map(|(key, _)| format!("{key} is None"));
+        let program = program(&texts.each_ref().map(String::as_str));
+        let places = FieldPlaces::<SliceRecord<'_>>::find(program.fields()).expect("no rule reads a struct");
+        StructBatch::read(&places, &slices).with_columns(|columns| -> Result<(), TestCaseError> {
+            for (field, column) in program.fields().paths().iter().zip(columns) {
+                let (_, borrowed) = BORROWED.iter().find(|(key, _)| path(key) == *field).expect("every field is a slice field");
+                let column = column.as_ref().expect("the struct has every slice field");
+                for (row, record) in records.iter().enumerate() {
+                    prop_assert_eq!(read_back(column, row), value_of(record, borrowed), "{} of record {}", borrowed, row);
+                }
+            }
+            Ok(())
+        })?;
     }
 }
 
@@ -519,9 +653,11 @@ fn an_empty_slice_has_columns_of_no_rows() {
         FieldPlaces::<TestRecord<'_>>::find(program.fields()).expect("no rule reads a struct");
     let batch = StructBatch::read(&places, &[]);
     assert_eq!(batch.rows(), 0);
-    for column in batch.columns() {
-        assert_eq!(column.map(|c| c.rows()), Some(0));
-    }
+    batch.with_columns(|columns| {
+        for column in columns {
+            assert_eq!(column.as_ref().map(Column::rows), Some(0));
+        }
+    });
 }
 
 /// A rule path that ends at a nested struct is refused, with the path from the
@@ -538,8 +674,9 @@ fn a_path_to_a_nested_struct_is_refused() {
     );
 }
 
-/// A key the struct lacks, an index segment and a path past a leaf each get
-/// no place, and the field beside them keeps its place. Such a field reads as
+/// A key the struct lacks, an index segment, an index below a list and a path
+/// past a leaf each get no place, and the field beside them keeps its place.
+/// Such a field reads as
 /// missing, as a record without the field reads in a source whose schema
 /// varies. A nested struct read as a value is refused instead, because the
 /// engine has no column for a struct.
@@ -551,6 +688,11 @@ fn a_path_the_struct_lacks_has_no_place() {
             "index_segment",
             "inner[0] is None",
             vec![key("inner"), Segment::Index(0)],
+        ),
+        (
+            "index_below_a_list",
+            "l_u32[0] is None",
+            vec![key("l_u32"), Segment::Index(0)],
         ),
         (
             "path_past_a_text",

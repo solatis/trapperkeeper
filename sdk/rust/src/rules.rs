@@ -92,18 +92,20 @@ impl<S: Fields> BoundRules<S> {
         // empty slice of `S` have the types of every batch.
         let empty = StructBatch::read(&places, &[] as &[S]);
         let paths = program.fields().paths();
-        let bound = program.bind(&empty.columns()).map_err(|e| match e {
-            // The engine names the two fields by their numbers, and the paths
-            // of the field tree turn them into paths that a pipeline's author
-            // can find in the rule set.
-            BindError::Unsupported { left, right } => Refused::Unbindable(Unbindable {
-                left: paths[left].clone(),
-                right: paths[right].clone(),
-            }),
-            // The batch gives one column per field of the program, so bind
-            // cannot count another number.
-            BindError::Columns { .. } => unreachable!("the batch gives one column per field"),
-        })?;
+        let bound = empty
+            .with_columns(|c| program.bind(c))
+            .map_err(|e| match e {
+                // The engine names the two fields by their numbers, and the paths
+                // of the field tree turn them into paths that a pipeline's author
+                // can find in the rule set.
+                BindError::Unsupported { left, right } => Refused::Unbindable(Unbindable {
+                    left: paths[left].clone(),
+                    right: paths[right].clone(),
+                }),
+                // The batch gives one column per field of the program, so bind
+                // cannot count another number.
+                BindError::Columns { .. } => unreachable!("the batch gives one column per field"),
+            })?;
         Ok(Self { places, bound })
     }
 
@@ -112,16 +114,19 @@ impl<S: Fields> BoundRules<S> {
     ///
     /// # Panics
     ///
-    /// Does not panic.
+    /// Panics when the lists of the batch hold more elements than a `usize`
+    /// counts, which only records that borrow one slice many times reach.
     #[must_use]
     pub fn evaluate(&self, records: &[S]) -> Outcomes {
         let batch = StructBatch::read(&self.places, records);
-        // Every batch builds its columns from the places that bind saw, so
-        // each field has a column exactly where bind saw one, of the type
-        // that bind saw, with one row per record.
-        self.bound
-            .run(batch.rows(), &batch.columns())
-            .expect("the columns of a slice of `S` match the bind")
+        batch.with_columns(|columns| {
+            // Every batch builds its columns from the places that bind saw, so
+            // each field has a column where bind saw one, of the type that
+            // bind saw, with one row per record.
+            self.bound
+                .run(batch.rows(), columns)
+                .expect("the columns of a slice of `S` match the bind")
+        })
     }
 
     /// Evaluates the rules over one struct. For each rule of the result,

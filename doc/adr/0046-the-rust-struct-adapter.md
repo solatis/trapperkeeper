@@ -43,7 +43,9 @@ cannot see the size of the struct.
 
 A field holds an int of 8 to 64 bits, signed or unsigned, `isize`, `usize`,
 `f16`, `f32`, `f64`, `bool`, `String` or `&str`, an `Option` of each of these,
-or a nested struct (owner, 2026-12-05). The crate turns on the unstable
+or a nested struct (owner, 2026-12-05). A field may also hold a list of one of
+these leaf types `T` as `Vec<T>` or `&[T]`, and either form as an `Option` of
+the list or with `Option<T>` elements (owner, 2026-12-06). The crate turns on the unstable
 feature `f16` for the half-precision float, as `adr/0009` asks (owner,
 2026-12-05). The adapter reads `isize` and `usize` in place as the int of the
 same width, which is `i64` and `u64` where pointers have 64 bits (owner,
@@ -57,6 +59,14 @@ record once per batch, and the text's bytes stay where they are. It copies an
 `None`. The adapter writes copied numbers one after the other, each at its
 own size, into a buffer of 64-bit words. Such a buffer is aligned for every
 number type, so one function writes any number type.
+
+The adapter copies the elements of every list of a batch into one buffer, end
+to end, with one offset per record, and builds an offsets list column over it
+(owner, 2026-12-06). The engine then builds the test of a literal such as
+`"vip" in tags` once per chunk of records over the shared elements. The
+offsets are `u64`, and the adapter sums the list lengths with checked
+arithmetic, because records can borrow one slice many times, so the element
+count is not bounded by memory.
 
 The crate also offers `Nullable<T>`, `#[repr(C)] { missing: u8, value: T }`,
 for a number or a boolean that may be missing. The adapter reads its flag
@@ -78,7 +88,9 @@ in the error, because the engine has no column type for an object (owner,
 2026-12-05). A path whose key the struct lacks, a path that runs past a
 number, a text or a `Nullable`, and a path with an index segment get no
 column. The engine then reads that field as missing on every record, because a
-value that is not there is a null (`adr/0005`).
+value that is not there is a null (`adr/0005`). An index below a list field,
+such as `tags[0]`, gets no column either, so it reads as missing (owner,
+2026-12-06).
 
 The engine's bind refuses some pairs of fields, such as two list fields under
 `==`, and names the two fields by their numbers. The crate turns the numbers
@@ -142,6 +154,14 @@ too. We also rejected one impl for every type that implements the engine's
 beside it. `Number` belongs to another crate, which could implement it for
 those types later.
 
+We rejected a column per record for a list field, the engine's
+`List::PerRecord`, because the engine's search then builds the test of a
+literal once per record.
+
+We rejected a column of the indexed element for a path such as `tags[0]`,
+because the meaning of an index path needs language-neutral fixtures first,
+and the conformance runner refuses index paths.
+
 We rejected one buffer per number type for the copies. The buffer would be an
 enum with a case for each of the engine's eleven number types, and every match
 over it would list the types again.
@@ -158,8 +178,13 @@ target (owner, 2026-12-05).
 
 A typo in a rule's path reads as null with no warning.
 
-A struct cannot yet describe a `Vec` field, an `Option` of a nested struct, an
-`i128` or a `char`.
+A struct cannot yet describe a list of lists, a list of structs, an `Option`
+of a nested struct, an `i128` or a `char`.
+
+Every list field costs one copy of its elements per batch, also where a rule
+only tests the list with `is None`.
+
+A rule such as `tags[0] == "vip"` is false or unknown on every record.
 
 The SDK crate turns on a second unstable feature beside the engine's.
 
