@@ -62,9 +62,10 @@ number type, so one function writes any number type.
 
 The adapter copies the elements of every list of a batch into one buffer, end
 to end, with one offset per record, and builds an offsets list column over it
-(owner, 2026-12-06). A search such as `"vip" in tags` then prepares its
-comparison with `"vip"` once for each group of rows that its loop runs over,
-where a column per record would prepare it once per record. The
+(owner, 2026-12-06). The engine evaluates a batch in chunks of `CHUNK_ROWS`
+rows (`adr/0035`), and a search such as `"vip" in tags` then prepares its
+comparison with `"vip"` once per chunk, where a column per record would
+prepare it once per record. The
 offsets are `u64`, and the adapter sums the list lengths with checked
 arithmetic, because records can borrow one slice many times, so the element
 count is not bounded by memory.
