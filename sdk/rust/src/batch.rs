@@ -18,7 +18,8 @@ use crate::leaf::{
 enum FieldColumn<'a> {
     InPlace(Column<'a>),
     /// A number or a boolean read in place, whose byte mask the batch wrote
-    /// from the flag bytes of two or more `Nullable`s above it or around it.
+    /// from the flag bytes of the `Nullable` structs above it and of its own
+    /// `Nullable`, where there are two or more.
     Masked {
         read: ReadInPlace,
         records: RecordMemory<'a>,
@@ -346,10 +347,10 @@ mod tests {
         let batch = StructBatch::read(&places, &[]);
         for (key, field) in value_paths(&program).zip(&batch.fields) {
             let last = key.rsplit('.').next().expect("a path has a key");
-            // The name of a test field says its shape: a key that starts with
-            // `o` is an `Option` of a value, of a list or of a struct, a key
-            // that starts with `l` is a list, and `p_string` and `p_str` are
-            // the plain texts. `tag`, `inner.deep.x` and `customerId` are
+            // The name of a test field says its shape. A key that starts with
+            // `o` is an `Option` of a value, of a list or of a struct. A key
+            // that starts with `l` is a list. `p_string` and `p_str` are the
+            // plain texts, and `tag`, `inner.deep.x` and `customerId` are
             // plain ints.
             let copied = key
                 .split('.')
