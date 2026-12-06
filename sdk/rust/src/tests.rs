@@ -615,7 +615,7 @@ proptest! {
     /// A slice field of each form reads the same column as the `Vec` field
     /// that it borrows.
     #[test]
-    fn slice_fields_read_as_the_vecs_they_borrow(drawn in vec(drawn(), 0..50)) {
+    fn slice_fields_read_as_the_vecs_they_borrow(drawn in vec(drawn(), 0..200)) {
         let records = drawn.iter().map(build).collect::<Vec<_>>();
         let slices = records
             .iter()
