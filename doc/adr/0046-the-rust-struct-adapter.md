@@ -1,6 +1,6 @@
 # 0046. The Rust struct adapter
 
-Date: 2026-12-05.
+Date: 2026-12-06.
 
 ## Context
 
@@ -79,6 +79,13 @@ in the error, because the engine has no column type for an object (owner,
 number, a text or a `Nullable`, and a path with an index segment get no
 column. The engine then reads that field as missing on every record, because a
 value that is not there is a null (`adr/0005`).
+
+The engine's bind refuses some pairs of fields, such as two list fields under
+`==`, and names the two fields by their numbers. The crate turns the numbers
+into the paths of the two fields and refuses the rule set with a case of its
+own, `Refused::Unbindable`, because a rule set from the server can hold such a
+rule, and a pipeline's author finds a path in the rule set where a field
+number names nothing (owner, 2026-12-06).
 
 The column builder is private to the crate, because no planned caller outside
 the crate needs the columns (owner, 2026-12-05). The SDK's tests do not run

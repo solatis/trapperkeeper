@@ -3,13 +3,34 @@
 
 use std::fmt;
 
-use trapperkeeper_engine::Rule;
-use trapperkeeper_engine::exec::{Bound, Outcomes};
+use trapperkeeper_engine::exec::{BindError, Bound, Outcomes};
 use trapperkeeper_engine::plan::{Unsupported, plan};
+use trapperkeeper_engine::{Rule, Segment};
 
 use crate::batch::StructBatch;
 use crate::fields::Fields;
-use crate::layout::{FieldPlaces, StructValue};
+use crate::layout::{FieldPlaces, StructValue, write_path};
+
+/// A rule compares two list fields with `==` or `!=`, or searches for a list
+/// field with `in`, which the engine cannot do yet. `left` and `right` lead
+/// from the struct's root to the two fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unbindable {
+    pub left: Vec<Segment>,
+    pub right: Vec<Segment>,
+}
+
+impl fmt::Display for Unbindable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the engine cannot compare or search the fields `")?;
+        write_path(f, &self.left)?;
+        write!(f, "` and `")?;
+        write_path(f, &self.right)?;
+        write!(f, "`")
+    }
+}
+
+impl std::error::Error for Unbindable {}
 
 /// Why a rule set cannot run on a struct type.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +39,9 @@ pub enum Refused {
     Unsupported(Unsupported),
     /// A rule reads a nested struct as a value.
     StructValue(StructValue),
+    /// The engine cannot compare or search two fields of the struct, such as
+    /// `tags in tags` where `tags` is a list.
+    Unbindable(Unbindable),
 }
 
 impl fmt::Display for Refused {
@@ -25,6 +49,7 @@ impl fmt::Display for Refused {
         match self {
             Self::Unsupported(e) => e.fmt(f),
             Self::StructValue(e) => e.fmt(f),
+            Self::Unbindable(e) => e.fmt(f),
         }
     }
 }
@@ -47,13 +72,15 @@ pub struct BoundRules<S> {
 impl<S: Fields> BoundRules<S> {
     /// Plans `rules`, which the engine's `validate` accepted, and binds the
     /// program for the fields of `S`. Fails when a rule holds an expression
-    /// that this version does not evaluate, or reads a nested struct of `S` as
-    /// a value.
+    /// that this version does not evaluate, reads a nested struct of `S` as a
+    /// value, or compares or searches fields whose types the engine cannot
+    /// handle.
     ///
     /// # Errors
     ///
-    /// `Refused::Unsupported` with the rule and the expression, and
-    /// `Refused::StructValue` with the path.
+    /// `Refused::Unsupported` with the rule and the expression,
+    /// `Refused::StructValue` with the path, and `Refused::Unbindable` with
+    /// the paths of the two fields.
     ///
     /// # Panics
     ///
@@ -64,12 +91,19 @@ impl<S: Fields> BoundRules<S> {
         // Bind reads only the types of the columns, and the columns of an
         // empty slice of `S` have the types of every batch.
         let empty = StructBatch::read(&places, &[] as &[S]);
-        // The batch gives one column per field, and bind refuses only some
-        // comparisons and searches that involve a list field. No struct field
-        // is a list.
-        let bound = program
-            .bind(&empty.columns())
-            .expect("bind accepts the columns of a struct");
+        let paths = program.fields().paths();
+        let bound = program.bind(&empty.columns()).map_err(|e| match e {
+            // The engine names the two fields by their numbers, and the paths
+            // of the field tree turn them into paths that a pipeline's author
+            // can find in the rule set.
+            BindError::Unsupported { left, right } => Refused::Unbindable(Unbindable {
+                left: paths[left].clone(),
+                right: paths[right].clone(),
+            }),
+            // The batch gives one column per field of the program, so bind
+            // cannot count another number.
+            BindError::Columns { .. } => unreachable!("the batch gives one column per field"),
+        })?;
         Ok(Self { places, bound })
     }
 

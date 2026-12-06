@@ -18,6 +18,21 @@ pub(crate) struct Place {
     pub(crate) value: Value,
 }
 
+/// Writes `path` in the form a rule writes it, such as `user.tags[0]`.
+pub(crate) fn write_path(f: &mut fmt::Formatter<'_>, path: &[Segment]) -> fmt::Result {
+    for (i, segment) in path.iter().enumerate() {
+        match segment {
+            // The first key of a path has no dot before it.
+            Segment::Key(key) if i == 0 => write!(f, "{key}")?,
+            Segment::Key(key) => write!(f, ".{key}")?,
+            // `place_children` skips every index segment, so no path that the
+            // crate refuses holds one. The arm keeps the form a rule writes.
+            Segment::Index(index) => write!(f, "[{index}]")?,
+        }
+    }
+    Ok(())
+}
+
 /// A rule reads a nested struct as a value, such as `user is None` where
 /// `user` is a struct. The crate refuses such a rule set, because the engine
 /// has no column for a struct. `path` leads from the struct's root to the
@@ -30,15 +45,7 @@ pub struct StructValue {
 impl fmt::Display for StructValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "a rule reads the nested struct `")?;
-        for (i, segment) in self.path.iter().enumerate() {
-            match segment {
-                Segment::Key(key) if i == 0 => write!(f, "{key}")?,
-                Segment::Key(key) => write!(f, ".{key}")?,
-                // `place_children` skips every index segment, so no path it
-                // refuses holds one. The arm keeps the form a rule writes.
-                Segment::Index(index) => write!(f, "[{index}]")?,
-            }
-        }
+        write_path(f, &self.path)?;
         write!(f, "` as a value")
     }
 }

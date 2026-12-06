@@ -20,7 +20,7 @@ mod tests;
 pub use fields::{Fields, StructField};
 pub use layout::StructValue;
 pub use leaf::{InPlaceValue, LeafValue, Nullable};
-pub use rules::{BoundRules, Refused};
+pub use rules::{BoundRules, Refused, Unbindable};
 // A pipeline reads the outcomes and the errors of a bound rule set without
 // naming the engine crate.
 pub use trapperkeeper_engine::exec::{Fault, Outcome, Outcomes, RuleOutcome};
