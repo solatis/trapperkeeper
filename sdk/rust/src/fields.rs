@@ -189,11 +189,12 @@ impl StructField {
 /// `Option<T>` for `option::<T>`, `Nullable<T>` for `nullable::<T>`, `L` for
 /// `list::<L>`, `Option<L>` for `option_list::<L>`, `Nullable<S>` for
 /// `nullable_nested::<S>` and `Option<S>` for `option_nested::<S>`, where `S`
-/// describes its fields under the same contract. For `nested`, the field is a struct, and the list given to
-/// `nested` describes its fields under the same contract, with offsets from
-/// the start of the nested struct. Every listed field is aligned for its type, so a
-/// `#[repr(packed)]` struct can implement the trait only when each field it
-/// lists has an alignment of 1, such as a `u8` or a `bool`.
+/// describes its fields under the same contract. For `nested`, the field is a
+/// struct, and the list given to `nested` describes its fields under the same
+/// contract, with offsets from the start of the nested struct. Every listed
+/// field is aligned for its type, so a `#[repr(packed)]` struct can implement
+/// the trait only when each field it lists has an alignment of 1, such as a
+/// `u8` or a `bool`.
 /// `core::mem::offset_of!` gives the offset.
 pub unsafe trait Fields {
     const FIELDS: &'static [StructField];
