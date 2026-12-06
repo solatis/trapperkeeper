@@ -8,7 +8,8 @@ use trapperkeeper_engine::column::{Column, Marking, Strided};
 use crate::fields::{Fields, Value};
 use crate::layout::{FieldPlaces, Hop, Place};
 use crate::leaf::{
-    Copied, CopiedList, GatheredBases, Leaf, ReadInPlace, RecordMemory, Rows, stride_field,
+    Copied, CopiedList, GatheredBases, Leaf, ReadInPlace, RecordMemory, Rows, mark_missing,
+    stride_field,
 };
 
 /// The column of one field of a batch: read in place from the slice, built
@@ -39,11 +40,7 @@ unsafe fn combine_flags(records: RecordMemory<'_>, flags: &[usize]) -> Vec<u8> {
     for &at in flags {
         // SAFETY: the caller promises a flag byte at `at` of each record.
         let column = unsafe { stride_field::<u8>(records, at) };
-        for (row, m) in mask.iter_mut().enumerate() {
-            // A byte that is not zero means missing in each flag, so their OR
-            // is missing where any flag is.
-            *m |= column.get(row);
-        }
+        mark_missing(&mut mask, (0..records.len()).map(|row| column.get(row)));
     }
     mask
 }

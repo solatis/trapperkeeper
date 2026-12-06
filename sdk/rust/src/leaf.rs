@@ -247,14 +247,22 @@ fn push_missing(mask: &mut Option<Vec<u8>>, missing: bool) {
     }
 }
 
+/// Marks missing each row of the byte mask `mask` that `missing`, one byte per
+/// row, marks missing.
+pub(crate) fn mark_missing(mask: &mut [u8], missing: impl Iterator<Item = u8>) {
+    for (m, x) in mask.iter_mut().zip(missing) {
+        // A byte that is not zero means missing in each mask, so their OR is
+        // missing where any mask is.
+        *m |= x;
+    }
+}
+
 /// Returns the byte mask that marks a row missing where `mask` or `missing`
 /// marks it, two masks of one byte per row, either of which may be absent.
 fn merge_masks(mask: Option<Vec<u8>>, missing: Option<Vec<u8>>) -> Option<Vec<u8>> {
     match (mask, missing) {
         (Some(mut mask), Some(missing)) => {
-            for (m, x) in mask.iter_mut().zip(&missing) {
-                *m |= x;
-            }
+            mark_missing(&mut mask, missing.into_iter());
             Some(mask)
         }
         (mask, None) => mask,
