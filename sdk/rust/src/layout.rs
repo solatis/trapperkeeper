@@ -168,6 +168,9 @@ fn place_children(
                 match nested {
                     // The nested fields lie at the nested struct's own offset,
                     // so `user.address.city` lies at the sum of three offsets.
+                    // The batch reads no byte of a plain struct beside its
+                    // fields, and the walk checks each field, so the struct
+                    // gets no check of its own.
                     Nested::Plain(inner) => {
                         place_children(child, inner, offset, container, route, &path, places)?;
                     }
@@ -177,9 +180,7 @@ fn place_children(
                     Nested::Nullable(n) => {
                         // The batch reads the flag in place, and the flag lies
                         // outside every field under it, so the debug check
-                        // holds the whole `Nullable` to its container. A plain
-                        // struct holds no byte that the batch reads beside
-                        // its fields.
+                        // holds the whole `Nullable` to its container.
                         debug_assert_fits(offset, n.layout.footprint, container);
                         let route = [route, &[Hop::Flag(offset + n.layout.flag_offset)]].concat();
                         let value_base = offset + n.layout.value_offset;
