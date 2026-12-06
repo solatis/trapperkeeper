@@ -2,8 +2,8 @@
 //! `Fields`, and the crate builds the engine's columns over a slice of such
 //! structs. `BoundRules` binds a rule set once per struct type and evaluates a
 //! slice of structs, or one struct. Hold an optional number, boolean or
-//! nested struct as `Nullable`, which costs no copy of its numbers and
-//! booleans each time the crate reads a slice, where `Option` costs one.
+//! nested struct as `Nullable`: the crate then reads its numbers and booleans
+//! where they lie. An `Option` costs a copy each time the crate reads a slice.
 
 // A struct can hold half-precision floats as nightly's `f16`, and ADR-0046
 // names this feature, as ADR-0009 asks.
