@@ -62,8 +62,9 @@ number type, so one function writes any number type.
 
 The adapter copies the elements of every list of a batch into one buffer, end
 to end, with one offset per record, and builds an offsets list column over it
-(owner, 2026-12-06). The engine then builds the test of a literal such as
-`"vip" in tags` once per chunk of records over the shared elements. The
+(owner, 2026-12-06). A search such as `"vip" in tags` then prepares its
+comparison with `"vip"` once for each group of rows that its loop runs over,
+where a column per record would prepare it once per record. The
 offsets are `u64`, and the adapter sums the list lengths with checked
 arithmetic, because records can borrow one slice many times, so the element
 count is not bounded by memory.
@@ -96,8 +97,8 @@ The engine's bind refuses some pairs of fields, such as two list fields under
 `==`, and names the two fields by their numbers. The crate turns the numbers
 into the paths of the two fields and refuses the rule set with a case of its
 own, `Refused::Unbindable`, because a rule set from the server can hold such a
-rule, and a pipeline's author finds a path in the rule set where a field
-number names nothing (owner, 2026-12-06).
+rule. A pipeline's author can find a path in the rule set, and a field number
+means nothing to them (owner, 2026-12-06).
 
 The column builder is private to the crate, because no planned caller outside
 the crate needs the columns (owner, 2026-12-05). The SDK's tests do not run
