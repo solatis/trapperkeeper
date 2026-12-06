@@ -22,7 +22,7 @@ impl Value {
         match self {
             Self::Plain(l) => l.plain,
             Self::Option(l) => l.option,
-            Self::Nullable(n) => n.footprint,
+            Self::Nullable(n) => n.layout.footprint,
             Self::List(l) => l.plain,
             Self::OptionList(l) => l.option,
         }

@@ -48,7 +48,10 @@ impl<'a> RecordMemory<'a> {
 ///
 /// Each record holds a `T` at `offset`, aligned for `T`, and the width of a
 /// record is a positive multiple of the alignment of `T`.
-unsafe fn stride_field<T: Copy>(records: RecordMemory<'_>, offset: usize) -> Strided<'_, T> {
+pub(crate) unsafe fn stride_field<T: Copy>(
+    records: RecordMemory<'_>,
+    offset: usize,
+) -> Strided<'_, T> {
     // An empty slice has a dangling address, from which an in-bounds add of
     // `offset` would be undefined, and a run of zero rows reads nothing.
     let first = records.first.wrapping_byte_add(offset).cast::<T>();
@@ -267,10 +270,10 @@ impl Footprint {
 }
 
 /// Reads a number or boolean field in place, at the given offset of each
-/// record. A caller promises an aligned field of the reader's type at that
-/// offset of each record, and a record width that is a multiple of the
-/// field's alignment.
-pub(crate) type ReadInPlace = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Column<'a>;
+/// record, with the given marking. A caller promises an aligned field of the
+/// reader's type at that offset of each record, a record width that is a
+/// multiple of the field's alignment, and a marking that covers the records.
+pub(crate) type ReadInPlace = for<'a> unsafe fn(RecordMemory<'a>, usize, Marking<'a>) -> Column<'a>;
 
 /// Writes a text field or an `Option` field at the given offset of each
 /// record once per batch. A caller makes the promise that `ReadInPlace`
@@ -282,35 +285,53 @@ pub(crate) type CopyField = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Copied
 /// copies, such as `Option<Vec<u32>>`, at that offset of each record.
 pub(crate) type CopyList = for<'a> unsafe fn(RecordMemory<'a>, usize) -> CopiedList<'a>;
 
-/// How the adapter reads a plain field: in place, or written once per batch.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum ReadPlain {
-    InPlace(ReadInPlace),
-    Copy(CopyField),
-}
-
 /// How the adapter reads one leaf type, plain or as an `Option`: its footprint
-/// in each shape and the function that reads it in each. `LeafValue::LEAF` is
-/// the only way to get one.
+/// in each shape, its reader in place where it has one, and its copiers.
+/// `LeafValue::LEAF` is the only way to get one.
 #[derive(Debug, Clone, Copy)]
 pub struct Leaf {
     pub(crate) plain: Footprint,
     pub(crate) option: Footprint,
     // Each function is a generic reader of this module, compiled for the leaf
-    // type, so no match over the types runs per batch.
-    pub(crate) read_plain: ReadPlain,
+    // type, so no match over the types runs per batch. A number or a boolean
+    // is read in place, and a text has no reader in place, because Rust fixes
+    // no layout for it.
+    pub(crate) in_place: Option<ReadInPlace>,
+    // A text is read through this copier, because it has no reader in place.
+    pub(crate) copy_plain: CopyField,
     // Rust fixes no layout for `Option<T>`, so an `Option` is copied also
     // where `T` is a number that a plain field reads in place.
     pub(crate) copy_option: CopyField,
 }
 
-/// How the adapter reads a number or a boolean as a `Nullable`: the footprint
-/// of `Nullable<T>` and its reader. `InPlaceValue::NULLABLE` is the only way
-/// to get one.
+/// How the adapter reads a number or a boolean as a `Nullable`: the layout of
+/// `Nullable<T>` and the `Leaf` of `T`, whose reader in place reads the value
+/// with the flags as its marking. `InPlaceValue::NULLABLE` is the only way to
+/// get one.
 #[derive(Debug, Clone, Copy)]
 pub struct NullableLeaf {
+    pub(crate) layout: NullableLayout,
+    pub(crate) leaf: Leaf,
+}
+
+/// The layout of one `Nullable<T>`: its footprint and the offsets of its flag
+/// and of its value inside it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NullableLayout {
     pub(crate) footprint: Footprint,
-    pub(crate) read: ReadInPlace,
+    pub(crate) flag_offset: usize,
+    pub(crate) value_offset: usize,
+}
+
+impl NullableLayout {
+    /// Returns the layout of `Nullable<T>`.
+    const fn of<T: InPlaceValue>() -> Self {
+        Self {
+            footprint: Footprint::of::<Nullable<T>>(),
+            flag_offset: offset_of!(Nullable<T>, missing),
+            value_offset: offset_of!(Nullable<T>, value),
+        }
+    }
 }
 
 /// How the adapter reads one list type, plain such as `Vec<T>` or as an
@@ -388,14 +409,20 @@ impl<T: InPlaceValue> Nullable<T> {
     }
 }
 
-/// Reads a plain number field in place as a column of `C`, its engine number
-/// type, which is `T` itself, or the int of `T`'s width for `isize` and
-/// `usize`.
+/// Reads a number field in place as a column of `C`, its engine number type,
+/// with `marking`. `C` is `T` itself, or the int of `T`'s width for `isize`
+/// and `usize`. The value of a `Nullable<T>` is a plain `T` at its own offset,
+/// so this function also reads it, with the flags as the marking.
 ///
 /// # Safety
 ///
-/// As for `stride_field`, with a `T` at `offset`.
-unsafe fn read_number<T, C: Number>(records: RecordMemory<'_>, offset: usize) -> Column<'_> {
+/// As for `stride_field`, with a `T` at `offset`, and `marking` covers the
+/// records of the slice.
+unsafe fn read_number<'a, T, C: Number>(
+    records: RecordMemory<'a>,
+    offset: usize,
+    marking: Marking<'a>,
+) -> Column<'a> {
     // `T` and `C` have one size and alignment, and every bit pattern of a `T`
     // is a valid `C`. That holds for a number read as itself and for `isize`
     // and `usize` read as the int of their width.
@@ -403,66 +430,27 @@ unsafe fn read_number<T, C: Number>(records: RecordMemory<'_>, offset: usize) ->
     // SAFETY: the caller's promise for `T` holds for `C`, as the note above
     // says.
     let values = unsafe { stride_field::<C>(records, offset) };
-    // The marking `Never` fits any number of rows, so the row counts cannot
-    // differ.
-    Column::numbers(values, Marking::Never).expect("`Never` fits any column")
+    // The caller's marking covers the records of the slice, as the values do.
+    Column::numbers(values, marking).expect("the marking covers the records")
 }
 
-/// Reads a plain `bool` field in place as a column of bytes.
+/// Reads a `bool` field in place as a column of bytes, with `marking`, as
+/// `read_number` reads a number.
 ///
 /// # Safety
 ///
-/// As for `stride_field`, with a `bool` at `offset`.
-unsafe fn read_bool(records: RecordMemory<'_>, offset: usize) -> Column<'_> {
+/// As for `stride_field`, with a `bool` at `offset`, and `marking` covers the
+/// records of the slice.
+unsafe fn read_bool<'a>(
+    records: RecordMemory<'a>,
+    offset: usize,
+    marking: Marking<'a>,
+) -> Column<'a> {
     // SAFETY: a `bool` is one byte that holds 0 or 1, which is a valid `u8`,
     // and the caller promises one at `offset` of each record.
     let values = unsafe { stride_field::<u8>(records, offset) };
-    // The marking `Never` fits any number of rows, so the row counts cannot
-    // differ.
-    Column::booleans(Booleans::Bytes(values), Marking::Never).expect("`Never` fits any column")
-}
-
-/// Reads a `Nullable<T>` number field in place as a column of `C`, as
-/// `read_number` reads a plain one, with its flags as the byte mask.
-///
-/// # Safety
-///
-/// As for `stride_field`, with a `Nullable<T>` at `offset`.
-unsafe fn read_nullable_number<T: InPlaceValue, C: Number>(
-    records: RecordMemory<'_>,
-    offset: usize,
-) -> Column<'_> {
-    // `T` and `C` have one size and alignment, and every bit pattern of a `T`
-    // is a valid `C`, as at `read_number`.
-    const { assert!(size_of::<T>() == size_of::<C>() && align_of::<T>() == align_of::<C>()) };
-    // SAFETY: an aligned `Nullable<T>` holds an aligned `T` at the offset of
-    // `value`, and the caller's promise for `T` holds for `C`.
-    let values = unsafe { stride_field::<C>(records, offset + offset_of!(Nullable<T>, value)) };
-    // SAFETY: a `Nullable<T>` holds its flag, a `u8`, at the offset of
-    // `missing`.
-    let flags = unsafe { stride_field::<u8>(records, offset + offset_of!(Nullable<T>, missing)) };
-    // The values and the flags cover the same records, so no row count can
-    // differ.
-    Column::numbers(values, Marking::ByteMask(flags)).expect("one flag per value")
-}
-
-/// Reads a `Nullable<bool>` field in place as a column of bytes, with its
-/// flags as the byte mask.
-///
-/// # Safety
-///
-/// As for `stride_field`, with a `Nullable<bool>` at `offset`.
-unsafe fn read_nullable_bool(records: RecordMemory<'_>, offset: usize) -> Column<'_> {
-    // SAFETY: a `Nullable<bool>` holds a `bool` at the offset of `value`, and
-    // a `bool` is a valid `u8`.
-    let values = unsafe { stride_field::<u8>(records, offset + offset_of!(Nullable<bool>, value)) };
-    // SAFETY: a `Nullable<bool>` holds its flag, a `u8`, at the offset of
-    // `missing`.
-    let flags =
-        unsafe { stride_field::<u8>(records, offset + offset_of!(Nullable<bool>, missing)) };
-    // The values and the flags cover the same records, so no row count can
-    // differ.
-    Column::booleans(Booleans::Bytes(values), Marking::ByteMask(flags)).expect("one flag per value")
+    // The caller's marking covers the records of the slice, as the values do.
+    Column::booleans(Booleans::Bytes(values), marking).expect("the marking covers the records")
 }
 
 /// A field or list element type that may hold no leaf value: a leaf `T`,
@@ -826,7 +814,8 @@ macro_rules! in_place_number {
             const LEAF: Leaf = Leaf {
                 plain: Footprint::of::<$t>(),
                 option: Footprint::of::<Option<$t>>(),
-                read_plain: ReadPlain::InPlace(read_number::<$t, $c>),
+                in_place: Some(read_number::<$t, $c>),
+                copy_plain: copy_field::<$t>,
                 copy_option: copy_field::<Option<$t>>,
             };
         }
@@ -843,8 +832,8 @@ macro_rules! in_place_number {
 
         impl InPlaceValue for $t {
             const NULLABLE: NullableLeaf = NullableLeaf {
-                footprint: Footprint::of::<Nullable<$t>>(),
-                read: read_nullable_number::<$t, $c>,
+                layout: NullableLayout::of::<$t>(),
+                leaf: <$t as LeafValue>::LEAF,
             };
         }
 
@@ -888,7 +877,8 @@ impl LeafValue for bool {
     const LEAF: Leaf = Leaf {
         plain: Footprint::of::<bool>(),
         option: Footprint::of::<Option<bool>>(),
-        read_plain: ReadPlain::InPlace(read_bool),
+        in_place: Some(read_bool),
+        copy_plain: copy_field::<bool>,
         copy_option: copy_field::<Option<bool>>,
     };
 }
@@ -906,8 +896,8 @@ list_values!(bool, bool);
 
 impl InPlaceValue for bool {
     const NULLABLE: NullableLeaf = NullableLeaf {
-        footprint: Footprint::of::<Nullable<bool>>(),
-        read: read_nullable_bool,
+        layout: NullableLayout::of::<bool>(),
+        leaf: <bool as LeafValue>::LEAF,
     };
 }
 
@@ -920,7 +910,8 @@ impl LeafValue for String {
     const LEAF: Leaf = Leaf {
         plain: Footprint::of::<String>(),
         option: Footprint::of::<Option<String>>(),
-        read_plain: ReadPlain::Copy(copy_field::<String>),
+        in_place: None,
+        copy_plain: copy_field::<String>,
         copy_option: copy_field::<Option<String>>,
     };
 }
@@ -945,7 +936,8 @@ impl LeafValue for &str {
     const LEAF: Leaf = Leaf {
         plain: Footprint::of::<&str>(),
         option: Footprint::of::<Option<&str>>(),
-        read_plain: ReadPlain::Copy(copy_field::<&'static str>),
+        in_place: None,
+        copy_plain: copy_field::<&'static str>,
         copy_option: copy_field::<Option<&'static str>>,
     };
 }

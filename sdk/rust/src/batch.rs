@@ -2,11 +2,11 @@
 //! numbers and booleans in place. For texts, `Option` values and lists it
 //! writes buffers that the batch owns, once per batch.
 
-use trapperkeeper_engine::column::Column;
+use trapperkeeper_engine::column::{Column, Marking};
 
 use crate::fields::{Fields, Value};
 use crate::layout::{FieldPlaces, Place};
-use crate::leaf::{Copied, CopiedList, ReadPlain, RecordMemory};
+use crate::leaf::{Copied, CopiedList, RecordMemory, stride_field};
 
 /// The column of one field of a batch: read in place from the slice, built
 /// from what the batch wrote, or a list over the elements that the batch
@@ -29,16 +29,33 @@ enum FieldColumn<'a> {
 unsafe fn read_field(records: RecordMemory<'_>, place: Place) -> FieldColumn<'_> {
     let at = place.offset;
     match place.value {
-        Value::Plain(leaf) => match leaf.read_plain {
+        Value::Plain(leaf) => match leaf.in_place {
+            // SAFETY: the caller promises the field, and `Never` covers any
+            // number of records.
+            Some(read) => FieldColumn::InPlace(unsafe { read(records, at, Marking::Never) }),
             // SAFETY: the caller promises the field.
-            ReadPlain::InPlace(read) => FieldColumn::InPlace(unsafe { read(records, at) }),
-            // SAFETY: the caller promises the field.
-            ReadPlain::Copy(write) => FieldColumn::Copied(unsafe { write(records, at) }),
+            None => FieldColumn::Copied(unsafe { (leaf.copy_plain)(records, at) }),
         },
         // SAFETY: the caller promises the field.
         Value::Option(leaf) => FieldColumn::Copied(unsafe { (leaf.copy_option)(records, at) }),
-        // SAFETY: the caller promises the field.
-        Value::Nullable(n) => FieldColumn::InPlace(unsafe { (n.read)(records, at) }),
+        Value::Nullable(n) => {
+            // SAFETY: a `Nullable<T>` holds its flag, a `u8`, at
+            // `flag_offset`, and the caller promises the `Nullable<T>`.
+            let flags = unsafe { stride_field::<u8>(records, at + n.layout.flag_offset) };
+            // Only a number or a boolean can be a `Nullable` leaf, and each has
+            // a reader in place.
+            let read = n.leaf.in_place.expect("a `Nullable` leaf is read in place");
+            // SAFETY: a `Nullable<T>` holds an aligned `T` at `value_offset`,
+            // and its flags cover the same records.
+            let column = unsafe {
+                read(
+                    records,
+                    at + n.layout.value_offset,
+                    Marking::ByteMask(flags),
+                )
+            };
+            FieldColumn::InPlace(column)
+        }
         // SAFETY: the caller promises the field.
         Value::List(list) => FieldColumn::List(unsafe { (list.copy)(records, at) }),
         // SAFETY: the caller promises the field.
