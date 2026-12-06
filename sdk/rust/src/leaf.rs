@@ -82,16 +82,22 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    /// Writes `len` values of `C`, the value at each index from `value_at`.
-    fn write<C: Copy>(len: usize, mut value_at: impl FnMut(usize) -> C) -> Self {
+    /// Writes the first `len` of `values` as `C`.
+    fn write<C: Copy>(len: usize, values: impl Iterator<Item = C>) -> Self {
         const { assert!(align_of::<C>() <= align_of::<u64>()) };
         let mut buffer = vec![0u64; (len * size_of::<C>()).div_ceil(size_of::<u64>())];
         let out = buffer.as_mut_ptr().cast::<C>();
-        for i in 0..len {
+        let mut written = 0;
+        // The loop writes at most `len` values, whatever `values` holds. Where
+        // it holds fewer, the rest stay zero words, which are valid values of
+        // every number type and `false` as a boolean.
+        for (i, value) in values.take(len).enumerate() {
             // SAFETY: the buffer has room for `len` values of `C` and is
-            // aligned for `C`, and `i` stays below `len`.
-            unsafe { out.add(i).write(value_at(i)) };
+            // aligned for `C`, and `take` keeps `i` below `len`.
+            unsafe { out.add(i).write(value) };
+            written += 1;
         }
+        debug_assert_eq!(written, len, "the values hold `len` values");
         Self { buffer, len }
     }
 
@@ -111,14 +117,14 @@ impl Words {
 /// `marking`.
 type NumbersOverWords = for<'b> fn(&'b Words, Marking<'b>) -> Column<'b>;
 
-/// Builds the number column over the words that `copy_option_numbers::<_, C>`
+/// Builds the number column over the words that `write_numbers::<_, _, C>`
 /// wrote.
 fn numbers_over_words<'b, C: Number>(words: &'b Words, marking: Marking<'b>) -> Column<'b> {
-    // SAFETY: only `copy_option_numbers::<_, C>` pairs words with this
-    // function for `C`, and it wrote them as `C`.
+    // SAFETY: only `write_numbers::<_, _, C>` pairs words with this function
+    // for `C`, and it wrote them as `C`.
     let values = unsafe { words.values::<C>() };
-    // `copy_option_numbers` writes one mask byte per value, so the row counts
-    // agree.
+    // `write_words` writes one mask byte per value where it writes a mask, so
+    // the row counts agree.
     Column::numbers(Strided::from_slice(values), marking).expect("one mask byte per value")
 }
 
@@ -142,18 +148,17 @@ pub(crate) struct Copied<'a> {
 impl Copied<'_> {
     /// Returns the column over what the batch wrote.
     pub(crate) fn column(&self) -> Column<'_> {
-        // A field that is no `Option` has no mask, and each of its rows has a
+        // Values that cannot miss have no mask, and each of their rows has a
         // value.
         let marking = self.mask.as_deref().map_or(Marking::Never, |m| {
             Marking::ByteMask(Strided::from_slice(m))
         });
-        // A writer of an `Option` writes one mask byte per value, and a plain
-        // text has no mask, so each constructor below gets a marking that
-        // fits its values.
+        // Each writer writes one mask byte per value where it writes a mask,
+        // so each constructor below gets a marking that fits its values.
         match &self.values {
             CopiedValues::Numbers(words, column) => column(words, marking),
             CopiedValues::Booleans(words) => {
-                // SAFETY: `copy_option_booleans` wrote these words as `u8`.
+                // SAFETY: `write_booleans` wrote these words as `u8`.
                 let values = unsafe { words.values::<u8>() };
                 Column::booleans(Booleans::Bytes(Strided::from_slice(values)), marking)
                     .expect("one mask byte per value")
@@ -359,131 +364,183 @@ unsafe fn read_nullable_bool(records: RecordMemory<'_>, offset: usize) -> Column
     Column::booleans(Booleans::Bytes(values), Marking::ByteMask(flags)).expect("one flag per value")
 }
 
-/// Writes a piece per record for a `String` or `&str` field and leaves each
-/// text's bytes where they are. A piece is the engine's pair of the address
-/// and the length of one text.
-///
-/// `T` is `String` or `&'static str`. The `'static` bound leaves the lifetime
-/// of the records free, so the function fits `CopyField`.
-///
-/// # Safety
-///
-/// Each record holds a `T` at `offset`, aligned for `T`.
-unsafe fn write_pieces<T: AsRef<str> + 'static>(
-    records: RecordMemory<'_>,
-    offset: usize,
-) -> Copied<'_> {
-    let pieces = (0..records.len())
-        .map(|row| {
-            // SAFETY: `row` is below the number of records, and the caller
-            // promises a `T` at `offset`.
-            let text = unsafe { field_at::<T>(records, row, offset) };
-            Piece::new(text.as_ref())
-        })
-        .collect();
-    Copied {
-        values: CopiedValues::Pieces(pieces),
-        mask: None,
+/// A field type that may hold no leaf value: a leaf `T`, which always holds
+/// one, or `Option<T>`.
+trait MaybeLeaf {
+    type Leaf;
+    /// Whether some value of the type holds no leaf, so that its column needs
+    /// a mask.
+    const CAN_MISS: bool;
+    /// Returns the leaf value, or `None` where the value holds none.
+    fn leaf(&self) -> Option<&Self::Leaf>;
+}
+
+impl<T: LeafValue> MaybeLeaf for T {
+    type Leaf = T;
+    const CAN_MISS: bool = false;
+
+    fn leaf(&self) -> Option<&T> {
+        Some(self)
     }
 }
 
-/// Writes a piece per record for an `Option<String>` or `Option<&str>` field,
-/// with a byte mask that marks each `None`.
-///
-/// # Safety
-///
-/// Each record holds an `Option<T>` at `offset`, aligned for `Option<T>`.
-unsafe fn write_option_pieces<T: AsRef<str> + 'static>(
-    records: RecordMemory<'_>,
-    offset: usize,
-) -> Copied<'_> {
-    let mut mask = Vec::with_capacity(records.len());
-    let pieces = (0..records.len())
-        .map(|row| {
-            // SAFETY: `row` is below the number of records, and the caller
-            // promises an `Option<T>` at `offset`.
-            let text = unsafe { field_at::<Option<T>>(records, row, offset) };
-            mask.push(u8::from(text.is_none()));
-            // The mask marks a `None` record as no value, and the empty text
-            // only fills its row.
-            Piece::new(text.as_ref().map_or("", |t| t.as_ref()))
-        })
-        .collect();
-    Copied {
-        values: CopiedValues::Pieces(pieces),
-        mask: Some(mask),
+impl<T: LeafValue> MaybeLeaf for Option<T> {
+    type Leaf = T;
+    const CAN_MISS: bool = true;
+
+    fn leaf(&self) -> Option<&T> {
+        self.as_ref()
     }
 }
 
-/// Copies the values of an `Option<T>` field into words as `C`, with a byte
-/// mask that marks each `None`.
+/// Returns an empty byte mask with room for `len` values where `E` can miss,
+/// and no mask where it cannot.
+fn mask_for<E: MaybeLeaf>(len: usize) -> Option<Vec<u8>> {
+    E::CAN_MISS.then(|| Vec::with_capacity(len))
+}
+
+/// Writes the first `len` values of the in-place type `T` into words as `C`,
+/// and a byte mask that marks each missing value where `E` can miss. Returns
+/// the words and the mask, which the caller wraps as numbers or booleans.
 ///
 /// # Safety
 ///
-/// Each record holds an `Option<T>` at `offset`, aligned for `Option<T>`.
 /// `C` has the size of `T`, and every bit pattern of a `T` is a valid `C`.
-unsafe fn copy_options<T: InPlaceValue, C: Copy>(
-    records: RecordMemory<'_>,
-    offset: usize,
-) -> (Words, Vec<u8>) {
+unsafe fn write_words<'a, E, T, C>(
+    len: usize,
+    values: impl Iterator<Item = &'a E>,
+) -> (Words, Option<Vec<u8>>)
+where
+    E: MaybeLeaf<Leaf = T> + 'a,
+    T: InPlaceValue,
+    C: Copy,
+{
     // `Words::write` checks the alignment of `C`.
     const { assert!(size_of::<T>() == size_of::<C>()) };
-    let mut mask = vec![0; records.len()];
-    let words = Words::write(records.len(), |row| {
-        // The adapter reads the field as an `Option<T>`, so it relies on no
-        // layout of `Option` that Rust does not promise.
-        // SAFETY: `row` is below the number of records, and the caller
-        // promises an `Option<T>` at `offset`.
-        let value = unsafe { *field_at::<Option<T>>(records, row, offset) };
-        mask[row] = u8::from(value.is_none());
-        // A `None` record gets a zero that the mask hides, so the column has a
-        // value in every row.
-        let value = value.unwrap_or_default();
-        // SAFETY: the caller promises that every bit pattern of a `T` is a
-        // valid `C` of the same size. A number stays itself, `isize` and
-        // `usize` become the int of their width, and `bool` becomes 0 or 1.
-        unsafe { std::mem::transmute_copy::<T, C>(&value) }
-    });
+    let mut mask = mask_for::<E>(len);
+    // The closure pushes a mask byte for each value that `Words::write` takes,
+    // so the mask and the words advance together.
+    let words = Words::write(
+        len,
+        values.map(|v| {
+            let leaf = v.leaf();
+            if let Some(m) = &mut mask {
+                m.push(u8::from(leaf.is_none()));
+            }
+            // A missing value gets a zero that the mask hides, so the column
+            // has a value in every row.
+            let value = leaf.copied().unwrap_or_default();
+            // SAFETY: the caller promises that every bit pattern of a `T` is
+            // a valid `C` of the same size. A number stays itself, `isize`
+            // and `usize` become the int of their width, and `bool` becomes 0
+            // or 1.
+            unsafe { std::mem::transmute_copy::<T, C>(&value) }
+        }),
+    );
     (words, mask)
 }
 
-/// Copies an `Option<T>` number field into words as `C`, its engine number
-/// type, once per batch.
+/// Writes the first `len` numbers of type `T` as its engine number type `C`,
+/// with a byte mask where `E` can miss.
 ///
 /// # Safety
 ///
-/// Each record holds an `Option<T>` at `offset`, aligned for `Option<T>`.
 /// `C` is the engine number type of `T`.
-unsafe fn copy_option_numbers<T: InPlaceValue, C: Number>(
-    records: RecordMemory<'_>,
-    offset: usize,
-) -> Copied<'_> {
-    // SAFETY: the caller promises the field, and the engine number type of
-    // `T` has its size and takes every bit pattern of it.
-    let (words, mask) = unsafe { copy_options::<T, C>(records, offset) };
+unsafe fn write_numbers<'a, E, T, C>(len: usize, values: impl Iterator<Item = &'a E>) -> Copied<'a>
+where
+    E: MaybeLeaf<Leaf = T> + 'a,
+    T: InPlaceValue,
+    C: Number,
+{
+    // SAFETY: the engine number type of `T` has its size and takes every bit
+    // pattern of it, as the caller promises.
+    let (words, mask) = unsafe { write_words::<E, T, C>(len, values) };
     Copied {
+        // The words and the reader `numbers_over_words::<C>` are paired here,
+        // where the words were written as `C`, so the two cannot part.
         values: CopiedValues::Numbers(words, numbers_over_words::<C>),
-        mask: Some(mask),
+        mask,
     }
 }
 
-/// Copies an `Option<bool>` field into words as bytes once per batch.
-///
-/// # Safety
-///
-/// Each record holds an `Option<bool>` at `offset`, aligned for
-/// `Option<bool>`.
-unsafe fn copy_option_booleans(records: RecordMemory<'_>, offset: usize) -> Copied<'_> {
-    // SAFETY: the caller promises the field, and a `bool` is a valid `u8`.
-    let (words, mask) = unsafe { copy_options::<bool, u8>(records, offset) };
+/// Writes the first `len` booleans as bytes, with a byte mask where `E` can
+/// miss.
+fn write_booleans<'a, E: MaybeLeaf<Leaf = bool> + 'a>(
+    len: usize,
+    values: impl Iterator<Item = &'a E>,
+) -> Copied<'a> {
+    // SAFETY: a `bool` is one byte that holds 0 or 1, which is a valid `u8`.
+    let (words, mask) = unsafe { write_words::<E, bool, u8>(len, values) };
     Copied {
         values: CopiedValues::Booleans(words),
-        mask: Some(mask),
+        mask,
     }
 }
 
-// Writes the impls of `LeafValue` and `InPlaceValue` for the number type `$t`,
-// which the engine reads as its number type `$c`.
+/// Writes a piece per text and leaves each text's bytes where they are, with
+/// a byte mask where `E` can miss. A piece is the engine's pair of the address
+/// and the length of one text.
+fn write_texts<'a, E>(values: impl Iterator<Item = &'a E>) -> Copied<'a>
+where
+    E: MaybeLeaf + 'a,
+    E::Leaf: AsRef<str>,
+{
+    let mut mask = mask_for::<E>(values.size_hint().0);
+    let pieces = values
+        .map(|v| {
+            let text = v.leaf();
+            if let Some(m) = &mut mask {
+                m.push(u8::from(text.is_none()));
+            }
+            // The mask marks a missing text as no value, and the empty text
+            // only fills its row.
+            Piece::new(text.map_or("", AsRef::as_ref))
+        })
+        .collect();
+    Copied {
+        values: CopiedValues::Pieces(pieces),
+        mask,
+    }
+}
+
+/// How one leaf type writes a sequence of its values into the buffers of a
+/// batch: numbers as their engine type, booleans as bytes, texts as pieces.
+trait CopyLeaves: LeafValue + Sized {
+    /// Writes `values`, which holds `len` values, with a byte mask where `E`
+    /// can miss.
+    fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
+        len: usize,
+        values: impl Iterator<Item = &'a E>,
+    ) -> Copied<'a>;
+}
+
+/// Copies the field of type `E` at `offset` of each record once per batch,
+/// through the writer of its leaf type. `E` is a text, or the `Option` of any
+/// leaf type.
+///
+/// `E` is `'static` so that the function fits `CopyField`. A `&str` field is
+/// copied as `&'static str`, which has the layout of a `&str` of any lifetime.
+///
+/// # Safety
+///
+/// Each record holds an `E` at `offset`, aligned for `E`.
+unsafe fn copy_field<E>(records: RecordMemory<'_>, offset: usize) -> Copied<'_>
+where
+    E: MaybeLeaf + 'static,
+    E::Leaf: CopyLeaves,
+{
+    // Reads each record's field in row order, so row `i` of the column is
+    // record `i`.
+    let fields = (0..records.len()).map(|row| {
+        // SAFETY: `row` is below the number of records, and the caller
+        // promises an `E` at `offset`.
+        unsafe { field_at::<E>(records, row, offset) }
+    });
+    E::Leaf::copy_leaves(records.len(), fields)
+}
+
+// Writes the impls of `LeafValue`, `CopyLeaves` and `InPlaceValue` for the
+// number type `$t`, which the engine reads as its number type `$c`.
 macro_rules! in_place_number {
     ($t:ty, $c:ty) => {
         impl sealed::Sealed for $t {}
@@ -493,8 +550,18 @@ macro_rules! in_place_number {
                 plain: Footprint::of::<$t>(),
                 option: Footprint::of::<Option<$t>>(),
                 read_plain: ReadPlain::InPlace(read_number::<$t, $c>),
-                copy_option: copy_option_numbers::<$t, $c>,
+                copy_option: copy_field::<Option<$t>>,
             };
+        }
+
+        impl CopyLeaves for $t {
+            fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
+                len: usize,
+                values: impl Iterator<Item = &'a E>,
+            ) -> Copied<'a> {
+                // SAFETY: `$c` is the engine number type of `$t`.
+                unsafe { write_numbers::<E, $t, $c>(len, values) }
+            }
         }
 
         impl InPlaceValue for $t {
@@ -543,8 +610,17 @@ impl LeafValue for bool {
         plain: Footprint::of::<bool>(),
         option: Footprint::of::<Option<bool>>(),
         read_plain: ReadPlain::InPlace(read_bool),
-        copy_option: copy_option_booleans,
+        copy_option: copy_field::<Option<bool>>,
     };
+}
+
+impl CopyLeaves for bool {
+    fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
+        len: usize,
+        values: impl Iterator<Item = &'a E>,
+    ) -> Copied<'a> {
+        write_booleans(len, values)
+    }
 }
 
 impl InPlaceValue for bool {
@@ -563,21 +639,39 @@ impl LeafValue for String {
     const LEAF: Leaf = Leaf {
         plain: Footprint::of::<String>(),
         option: Footprint::of::<Option<String>>(),
-        read_plain: ReadPlain::Copy(write_pieces::<String>),
-        copy_option: write_option_pieces::<String>,
+        read_plain: ReadPlain::Copy(copy_field::<String>),
+        copy_option: copy_field::<Option<String>>,
     };
+}
+
+impl CopyLeaves for String {
+    fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
+        _: usize,
+        values: impl Iterator<Item = &'a E>,
+    ) -> Copied<'a> {
+        write_texts(values)
+    }
 }
 
 impl sealed::Sealed for &str {}
 
 impl LeafValue for &str {
-    // The writers read the field as a `&'static str`, which has the layout of
+    // The copiers read the field as a `&'static str`, which has the layout of
     // a `&str` of any lifetime. The pieces they write borrow the slice of
     // records, which the text outlives.
     const LEAF: Leaf = Leaf {
         plain: Footprint::of::<&str>(),
         option: Footprint::of::<Option<&str>>(),
-        read_plain: ReadPlain::Copy(write_pieces::<&'static str>),
-        copy_option: write_option_pieces::<&'static str>,
+        read_plain: ReadPlain::Copy(copy_field::<&'static str>),
+        copy_option: copy_field::<Option<&'static str>>,
     };
+}
+
+impl CopyLeaves for &str {
+    fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
+        _: usize,
+        values: impl Iterator<Item = &'a E>,
+    ) -> Copied<'a> {
+        write_texts(values)
+    }
 }
