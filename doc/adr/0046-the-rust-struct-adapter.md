@@ -84,18 +84,22 @@ reads the fields under it where they lie. A struct without `Default` builds a
 missing value with `none_with(filler)`, and two missing values compare equal
 whatever their fillers hold (owner, 2026-12-06). The adapter reads the
 numbers and booleans under a `Nullable` struct in place and marks them
-missing where the struct's flag is set. A field under one flag reads that flag
-column in place as its byte mask. A field under two or more flags, such as a
-`Nullable` number in a `Nullable` struct, gets a byte mask that the batch
-writes as the OR of the flags (owner, 2026-12-06).
+missing where the struct's flag is set. A field under one flag reads the flag
+bytes of its records, one per record where they lie, as its byte mask. A field
+under two or more flags, such as a `Nullable` number in a `Nullable` struct,
+gets a byte mask that the batch writes as the OR of the flags (owner,
+2026-12-06).
 
 A nested struct may also be missing as an `Option<S>` (owner, 2026-12-06).
 Rust fixes no offset of the `S` inside an `Option<S>`, so the adapter finds the
-`S` of each record through `Option::as_ref` and copies each field that the
-rules read under it once per batch. It copies only the fields that the rules
-read, and a field is missing where any struct on its way is missing. Each such
-field finds the addresses of its own rows, which costs a walk of its route per
-record and needs no cache shared between the fields (owner, 2026-12-06).
+`S` of each record through `Option::as_ref`. It copies each field that the
+rules read under the `Option` each time it reads a slice of structs, and a
+field is missing where any struct between the record and the field is
+missing. For each such field, the adapter finds per record the address of the
+struct that holds the field, through every `Nullable` and `Option` struct
+above it. Fields under one `Option` struct do not share these addresses, so a
+rule set that reads k such fields finds them k times per record, and no cache
+of the addresses is needed (owner, 2026-12-06).
 
 A rule path through nested structs reaches a field by adding the offsets
 along the path. The adapter walks the rule set's field tree from its root
@@ -206,9 +210,9 @@ A typo in a rule's path reads as null with no warning.
 A struct cannot yet describe a list of lists, a list of structs, an `i128` or
 a `char`.
 
-Each field under an `Option` struct walks its route once per record, so a rule
-set that reads k fields under one `Option` struct walks the route k times per
-record.
+The adapter finds the struct that holds a field under an `Option` struct once
+per record for each such field, so a rule set that reads k fields under one
+`Option` struct does that work k times per record.
 
 Every list field costs one copy of its elements per batch, also where a rule
 only tests the list with `is None`.
