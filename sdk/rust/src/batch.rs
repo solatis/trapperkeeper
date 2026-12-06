@@ -18,7 +18,7 @@ use crate::leaf::{
 enum FieldColumn<'a> {
     InPlace(Column<'a>),
     /// A number or a boolean read in place, whose byte mask the batch wrote
-    /// from two or more flags.
+    /// from the flag bytes of two or more `Nullable`s above it or around it.
     Masked {
         read: ReadInPlace,
         records: RecordMemory<'a>,
@@ -66,8 +66,8 @@ unsafe fn gather<'a>(records: RecordMemory<'a>, route: &[Hop]) -> GatheredBases<
                         // The struct lies at a fixed offset, so the base stays.
                         (flag == 0).then_some(base)
                     }
-                    // The `S` of a `Some` becomes the base of the hops after
-                    // it.
+                    // The struct inside a `Some` becomes the base of the hops
+                    // after it.
                     Hop::Option {
                         offset,
                         find_payload,
@@ -118,8 +118,8 @@ unsafe fn copy_value<'a>(
             let copied = unsafe { (list.copy_option)(rows, offset) };
             FieldColumn::List(copied.with_missing(missing))
         }
-        // The walk places a `Nullable` leaf as its plain value under a flag
-        // hop, so no place holds this case.
+        // `FieldPlaces::find` places a `Nullable` leaf as its plain value
+        // under a flag hop, so no place holds this case.
         Value::Nullable(_) => unreachable!("the walk splits every `Nullable` leaf"),
     }
 }
@@ -148,9 +148,9 @@ unsafe fn read_field<'a>(records: RecordMemory<'a>, place: &Place) -> FieldColum
     // 2. Otherwise it collects the flags of the route, which all count from
     //    the record.
     // 3. It reads a number or a boolean in place with the marking of its
-    //    flags. No flag gives no marking, and one flag gives that flag column
-    //    in place as the byte mask. Two or more give a mask that the batch
-    //    writes, so a field under one `Nullable` writes no byte per record.
+    //    flags. Only a field under two or more flags gets a mask that the
+    //    batch writes, so a field under one `Nullable` writes no byte per
+    //    record.
     // 4. It copies a text, an `Option` or a list, and marks missing each row
     //    where a flag of the route is set.
     let at = place.offset;
@@ -180,6 +180,8 @@ unsafe fn read_field<'a>(records: RecordMemory<'a>, place: &Place) -> FieldColum
         .collect::<Vec<_>>();
 
     // 3. read a number or a boolean in place
+    // Every number and boolean has a reader in place, and a text has none, so
+    // a plain text goes on to step 4.
     if let Value::Plain(Leaf {
         in_place: Some(read),
         ..
@@ -319,8 +321,8 @@ mod tests {
     use crate::tests::{TestRecord, VALUE_PATHS, every_value_field};
 
     /// Returns the path of each field of the rule set that reads every value
-    /// field of `TestRecord`, with dots between its keys, beside the field's
-    /// number.
+    /// field of `TestRecord`, with dots between its keys, in the order of the
+    /// field numbers.
     fn value_paths(program: &Program) -> impl Iterator<Item = &'static str> + '_ {
         program.fields().paths().iter().map(|path| {
             *VALUE_PATHS
@@ -330,9 +332,10 @@ mod tests {
         })
     }
 
-    /// Each number and boolean field, plain or `Nullable`, is read in place,
-    /// also under `Nullable` structs, and each text, `Option` and list field
-    /// is written per batch.
+    /// Each number and boolean field, plain or `Nullable`, is read in place
+    /// where no `Option` struct lies above it, also under `Nullable` structs.
+    /// Each text, `Option` and list field, and each field under an `Option`
+    /// struct, is written per batch.
     #[test]
     fn only_numbers_and_booleans_plain_or_nullable_are_read_in_place() {
         let program = every_value_field();
@@ -344,9 +347,10 @@ mod tests {
         for (key, field) in value_paths(&program).zip(&batch.fields) {
             let last = key.rsplit('.').next().expect("a path has a key");
             // The name of a test field says its shape: a key that starts with
-            // `o` is an `Option` or an `Option` of a list, a key that starts
-            // with `l` is a list, and `p_string` and `p_str` are the plain
-            // texts. `tag`, `inner.deep.x` and `customerId` are plain ints.
+            // `o` is an `Option` of a value, of a list or of a struct, a key
+            // that starts with `l` is a list, and `p_string` and `p_str` are
+            // the plain texts. `tag`, `inner.deep.x` and `customerId` are
+            // plain ints.
             let copied = key
                 .split('.')
                 .any(|k| k.starts_with('o') || k.starts_with('l'))
@@ -436,6 +440,9 @@ mod tests {
                             "elements of {key}"
                         );
                     }
+                    // `CopiedList::column` builds every list over `u64`
+                    // offsets, so a list of another layout reads no elements
+                    // that this test knows.
                     Kind::List(..) => panic!("the list `{key}` has no `u64` offsets"),
                     _ => {}
                 }
