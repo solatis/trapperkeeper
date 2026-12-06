@@ -591,8 +591,9 @@ struct SliceRecord<'a> {
     ose_bool: Option<&'a [Option<bool>]>,
 }
 
-// SAFETY: `offset_of!` gives the offset of each field, and the constructor of
-// each names the field's type.
+// SAFETY: `offset_of!` gives the offset of each field, the constructor of each
+// names the field's type, and Rust aligns every field of a struct for its type
+// in any layout.
 unsafe impl<'a> Fields for SliceRecord<'a> {
     const FIELDS: &'static [StructField] = &[
         StructField::list::<&'a [u16]>("s_u16", offset_of!(Self, s_u16)),
@@ -643,9 +644,10 @@ proptest! {
 }
 
 /// An empty slice gives a batch of zero rows, with a column of zero rows for
-/// each field. An empty slice has a dangling address, and in a debug build
-/// `Strided::from_raw` asserts that the address that each read in place gets
-/// from it stays aligned.
+/// each field. The address of an empty slice dangles. A number or boolean
+/// column reads its values where they lie in the records, at an offset from
+/// that address, and in a debug build `Strided::from_raw` asserts that the
+/// column's first address is aligned.
 #[test]
 fn an_empty_slice_has_columns_of_no_rows() {
     let program = every_value_field();
@@ -675,11 +677,11 @@ fn a_path_to_a_nested_struct_is_refused() {
 }
 
 /// A key the struct lacks, an index segment, an index below a list and a path
-/// past a leaf each get no place, and the field beside them keeps its place.
-/// Such a field reads as
-/// missing, as a record without the field reads in a source whose schema
-/// varies. A nested struct read as a value is refused instead, because the
-/// engine has no column for a struct.
+/// past a leaf each get no place, the offset and type that `find` records for
+/// a field of the struct, and the field beside them keeps its place. Such a
+/// field reads as missing, as a record without the field reads in a source
+/// whose schema varies. A nested struct read as a value is refused instead,
+/// because the engine has no column for a struct.
 #[test]
 fn a_path_the_struct_lacks_has_no_place() {
     let cases = [
@@ -689,6 +691,8 @@ fn a_path_the_struct_lacks_has_no_place() {
             "inner[0] is None",
             vec![key("inner"), Segment::Index(0)],
         ),
+        // An index path reads as missing until language-neutral fixtures fix
+        // what it means (ADR-0046).
         (
             "index_below_a_list",
             "l_u32[0] is None",
