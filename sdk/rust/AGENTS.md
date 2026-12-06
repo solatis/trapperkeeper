@@ -52,6 +52,8 @@ its results use, and it depends on the engine and on nothing of the server.
 line in `src/leaf.rs`. The tests in `src/tests.rs` need the type too: its case
 in `read_back`, its `TestValue` impl, through `test_ints!` for an int, and its
 line in `test_record!`. A new leaf type of another kind is an impl of
-`LeafValue` and of `CopyLeaves` and a call of `list_values!` in `src/leaf.rs`,
-and a line in `test_record!` of `src/tests.rs` with its plain, `Option` and
-four list fields.
+`sealed::Sealed`, of `LeafValue` and of `CopyLeaves` and a call of
+`list_values!` in `src/leaf.rs`. Its tests in `src/tests.rs` need its
+`TestValue` impl, its case in `read_back` where its column has a layout of its
+own, and a line in `test_record!` with its plain, `Option` and four list
+fields.
