@@ -14,7 +14,7 @@ use crate::layout::{FieldPlaces, StructValue, write_path};
 /// A rule compares two list fields with `==` or `!=`, or searches for a list
 /// field with `in`, which the engine cannot do yet. `left` and `right` lead
 /// from the struct's root to the two fields. For `==` and `!=`, `left` is the
-/// left operand, and for `in`, `left` is the field searched for and `right`
+/// left operand. For `in`, `left` is the field searched for, and `right` is
 /// the field searched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unbindable {
