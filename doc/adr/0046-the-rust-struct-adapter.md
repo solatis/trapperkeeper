@@ -65,10 +65,9 @@ to end, with one offset per record, and builds an offsets list column over it
 (owner, 2026-12-06). The engine evaluates a batch in chunks of `CHUNK_ROWS`
 rows (`adr/0035`), and a search such as `"vip" in tags` then prepares its
 comparison with `"vip"` once per chunk, where a column per record would
-prepare it once per record. The
-offsets are `u64`, and the adapter sums the list lengths with checked
-arithmetic, because records can borrow one slice many times, so the element
-count is not bounded by memory.
+prepare it once per record. The offsets are `u64`. The adapter sums the list
+lengths with checked arithmetic, because records can borrow one slice many
+times, so the element count is not bounded by memory.
 
 The crate also offers `Nullable<T>`, `#[repr(C)] { missing: u8, value: T }`,
 for a number or a boolean that may be missing. The adapter reads its flag
