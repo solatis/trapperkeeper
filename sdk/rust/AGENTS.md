@@ -19,7 +19,7 @@ its results use, and it depends on the engine and on nothing of the server.
 | `src/fields.rs`  | the trait `Fields` and the constructors of a `StructField`                                                                                                                                                                                         | how a struct describes its fields; the safety contract of an impl                                                                                                                                                   |
 | `src/layout.rs`  | finding the struct field of each rule field, the debug checks of each offset, and the test of the checks                                                                                                                                           | how a rule path reaches a nested struct; which paths get no column; why a struct read as a value is refused                                                                                                         |
 | `src/batch.rs`   | the columns over a slice of structs, and the test of the reads in place                                                                                                                                                                            | which fields are read in place and which are written per batch; why the columns are built inside a closure                                                                                                          |
-| `src/tests.rs`   | the test struct, the property that each column holds the value of each record's field, also over a slice of one record, the tests of how a rule path finds its struct field, the test of `find` over a wrong impl, and the test of the empty slice | how the adapter is tested; why one struct gets its batch outcome; the list fields of each form, and the property that a slice field reads as the `Vec` it borrows                                                   |
+| `src/tests.rs`   | the test struct, the property that each column holds the value of each record's field, also over a slice of one record, the tests of how a rule path finds its struct field, the test of `find` over a wrong impl, and the test of the empty slice | how the adapter is tested; why one struct gets the outcome it gets inside a batch; the list fields of each form, and the property that a slice field reads as the `Vec` it borrows                                  |
 | `tests/rules.rs` | rules over structs through the bound rule set, and its refusals                                                                                                                                                                                    | how the public calls are tested                                                                                                                                                                                     |
 
 **Invariants**:
@@ -51,7 +51,8 @@ its results use, and it depends on the engine and on nothing of the server.
 `InPlaceValue` and `ListValue` for each type, so a new number type needs no
 line in `src/leaf.rs`. The tests in `src/tests.rs` need the type too: its case
 in `read_back`, its `TestValue` impl, through `test_ints!` for an int, and its
-line in `test_record!`. A new leaf type of another kind is an impl of
+line in `test_record!`. A new leaf type that is no number, such as `char`, is
+an impl of
 `sealed::Sealed`, of `LeafValue` and of `CopyLeaves` and a call of
 `list_values!` in `src/leaf.rs`. Its tests in `src/tests.rs` need its
 `TestValue` impl, its case in `read_back` where its column has a layout of its
