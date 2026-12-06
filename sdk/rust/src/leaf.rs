@@ -95,24 +95,23 @@ impl Words {
         const { assert!(align_of::<C>() <= align_of::<u64>()) };
         // The number of list elements in a batch is not bounded by memory, and
         // a wrapped size would allocate too few words for the writes below.
-        // The multiply catches a size past `usize::MAX`, and `vec!` panics on
-        // a size past `isize::MAX`.
         let bytes = len
             .checked_mul(size_of::<C>())
             .expect("the values of a batch take at most `usize::MAX` bytes");
+        // `vec!` panics on a size past `isize::MAX`.
         let mut buffer = vec![0u64; bytes.div_ceil(size_of::<u64>())];
         let out = buffer.as_mut_ptr().cast::<C>();
         let mut written = 0;
         // The loop writes at most `len` values, so a longer `values` cannot
-        // write past the buffer. A shorter one is a bug of the caller, which
-        // the debug assertion below catches. In a release build the rest stay
-        // zero words, which are valid values of every number type.
+        // write past the buffer.
         for (i, value) in values.take(len).enumerate() {
             // SAFETY: the buffer has room for `len` values of `C` and is
             // aligned for `C`, and `take` keeps `i` below `len`.
             unsafe { out.add(i).write(value) };
             written += 1;
         }
+        // A shorter `values` is a bug of the caller. In a release build the
+        // rest stay zero words, which are valid values of every number type.
         debug_assert_eq!(written, len, "the values hold `len` values");
         Self { buffer, len }
     }
@@ -144,10 +143,8 @@ fn numbers_over_words<'b, C: Number>(words: &'b Words, marking: Marking<'b>) -> 
     Column::numbers(Strided::from_slice(values), marking).expect("one mask byte per value")
 }
 
-/// What a batch wrote for one field.
+/// What a batch wrote for one field or for the elements of one list field.
 pub(crate) enum CopiedValues<'a> {
-    // The function that wrote the numbers also chose the function that reads
-    // them, so the words and the type they are read as cannot part.
     Numbers(Words, NumbersOverWords),
     // One byte per boolean, which is 0 or 1.
     Booleans(Words),
@@ -231,10 +228,9 @@ impl CopiedList<'_> {
     /// Panics when `elements` holds another number of rows than this list's
     /// elements.
     pub(crate) fn column<'b>(&'b self, elements: &'b Column<'b>) -> Column<'b> {
-        // A column of another number of rows holds the elements of another
-        // list. With more rows each record would read elements that are not
-        // its own, and with fewer rows the engine would slice past the
-        // column's end. The check costs one comparison per batch.
+        // With more rows each record would read elements of another list, and
+        // with fewer rows the engine would slice past the column's end. The
+        // check costs one comparison per batch.
         assert_eq!(
             self.offsets.last().copied(),
             u64::try_from(elements.rows()).ok(),
@@ -572,6 +568,8 @@ fn write_booleans<'a, E: MaybeLeaf<Leaf = bool> + 'a>(
     // SAFETY: a `bool` is one byte that holds 0 or 1, which is a valid `u8`.
     let (words, mask) = unsafe { write_words::<E, bool, u8>(len, values) };
     Copied {
+        // The words become a boolean column of one byte per value, because
+        // an int column of `u8` would bind as a number.
         values: CopiedValues::Booleans(words),
         mask,
     }
@@ -615,8 +613,7 @@ trait CopyLeaves: LeafValue + Sized {
 /// the batch owns, through the writer of its leaf type. `E` is a text, or the
 /// `Option` of any leaf type.
 ///
-/// `E` is `'static` so that the function fits `CopyField`. A `&str` field is
-/// copied as `&'static str`, which has the layout of a `&str` of any lifetime.
+/// `E` is `'static` so that the function fits `CopyField`.
 ///
 /// # Safety
 ///
