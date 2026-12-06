@@ -144,7 +144,15 @@ fn a_rule_reads_a_field_under_a_missing_struct() {
         }),
         ..order(1.0, &[])
     };
-    let orders = [shipped, order(1.0, &[])];
+    // The missing address holds "Lyon" as its filler, so the rule matches
+    // where the adapter reads the filler as a value.
+    let not_shipped = Order {
+        shipping: Nullable::none_with(Address {
+            city: "Lyon".to_owned(),
+        }),
+        ..order(1.0, &[])
+    };
+    let orders = [shipped, not_shipped];
     let outcomes = bound.evaluate(&orders);
     let got = (0..orders.len())
         .map(|row| outcomes.rules()[0].outcome(row))
