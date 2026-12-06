@@ -150,6 +150,21 @@ pub(crate) enum CopiedValues<'a> {
     Pieces(Vec<Piece<'a>>),
 }
 
+/// Returns an empty byte mask with room for `len` values where the values
+/// can be missing, and no mask where they cannot.
+fn empty_mask(can_miss: bool, len: usize) -> Option<Vec<u8>> {
+    can_miss.then(|| Vec::with_capacity(len))
+}
+
+/// Returns the marking of a column whose values a batch wrote with `mask`.
+/// Values without a mask cannot be missing, so each of their rows has a
+/// value.
+fn marking_of(mask: Option<&[u8]>) -> Marking<'_> {
+    mask.map_or(Marking::Never, |m| {
+        Marking::ByteMask(Strided::from_slice(m))
+    })
+}
+
 /// What a batch wrote for one field or for the elements of one list field,
 /// and the byte mask of the missing values where they can be missing.
 pub(crate) struct Copied<'a> {
@@ -160,11 +175,7 @@ pub(crate) struct Copied<'a> {
 impl Copied<'_> {
     /// Returns the column over what the batch wrote.
     pub(crate) fn column(&self) -> Column<'_> {
-        // Values that cannot miss have no mask, and each of their rows has a
-        // value.
-        let marking = self.mask.as_deref().map_or(Marking::Never, |m| {
-            Marking::ByteMask(Strided::from_slice(m))
-        });
+        let marking = marking_of(self.mask.as_deref());
         // Each writer writes one mask byte per value where it writes a mask,
         // so each constructor below gets a marking that fits its values.
         match &self.values {
@@ -221,9 +232,7 @@ impl CopiedList<'_> {
         let offsets = unsafe { Offsets::new(&self.offsets, elements) };
         // A list field that is no `Option` has no mask, and each of its rows
         // has a list.
-        let marking = self.mask.as_deref().map_or(Marking::Never, |m| {
-            Marking::ByteMask(Strided::from_slice(m))
-        });
+        let marking = marking_of(self.mask.as_deref());
         Column::list(List::Offsets(AnyOffsets::U64(offsets)), marking)
             .expect("one mask byte per record")
     }
@@ -473,12 +482,6 @@ impl<T: LeafValue> MaybeLeaf for Option<T> {
     }
 }
 
-/// Returns an empty byte mask with room for `len` values where `E` can miss,
-/// and no mask where it cannot.
-fn mask_for<E: MaybeLeaf>(len: usize) -> Option<Vec<u8>> {
-    E::CAN_MISS.then(|| Vec::with_capacity(len))
-}
-
 /// Writes the first `len` values of the in-place type `T` into words as `C`,
 /// and a byte mask that marks each missing value where `E` can miss. Returns
 /// the words and the mask, which the caller wraps as numbers or booleans.
@@ -497,7 +500,7 @@ where
 {
     // `Words::write` checks the alignment of `C`.
     const { assert!(size_of::<T>() == size_of::<C>()) };
-    let mut mask = mask_for::<E>(len);
+    let mut mask = empty_mask(E::CAN_MISS, len);
     // The closure pushes a mask byte for each value that `Words::write` takes,
     // so the mask and the words advance together.
     let words = Words::write(
@@ -565,7 +568,7 @@ where
     E: MaybeLeaf + 'a,
     E::Leaf: AsRef<str>,
 {
-    let mut mask = mask_for::<E>(values.size_hint().0);
+    let mut mask = empty_mask(E::CAN_MISS, values.size_hint().0);
     let pieces = values
         .map(|v| {
             let text = v.leaf();
@@ -707,7 +710,7 @@ where
     // 1. write the offsets and the mask
     let mut offsets = Vec::with_capacity(records.len() + 1);
     offsets.push(0);
-    let mut mask = L::CAN_MISS.then(|| Vec::with_capacity(records.len()));
+    let mut mask = empty_mask(L::CAN_MISS, records.len());
     let mut count = 0usize;
     for list in lists() {
         if let Some(m) = &mut mask {
