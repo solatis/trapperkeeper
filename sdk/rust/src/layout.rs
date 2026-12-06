@@ -29,7 +29,8 @@ pub(crate) enum Hop {
 
 /// Where a field that the rules read lies in a struct, and how `StructBatch`
 /// reads it: the route of hops from the record to the field, the field's
-/// offset from the base of the last hop, and its type.
+/// offset, and its type. The offset counts from the record, or from the
+/// struct under the last `Option` hop of the route.
 #[derive(Debug, Clone)]
 pub(crate) struct Place {
     pub(crate) route: Vec<Hop>,
@@ -102,9 +103,10 @@ fn debug_assert_fits(offset: usize, field: Footprint, container: Footprint) {
 
 /// Places the fields below `node` among `fields`, which lie at `base` inside a
 /// container of footprint `container`, and recurses into each nested struct.
-/// `route` leads from the record to the struct of `fields`, and `prefix` is
-/// the path from the root to `node`. Fails at a field that ends at a nested
-/// struct.
+/// `route` holds the hops of every `Nullable` and `Option` struct between the
+/// record and `fields`, and `base` counts from the record, or from the struct
+/// under the last `Option` hop of `route`. `prefix` is the path from the root
+/// to `node`. Fails at a field that ends at a nested struct.
 fn place_children(
     node: &FieldNode,
     fields: &'static [StructField],
@@ -173,6 +175,11 @@ fn place_children(
                     // struct lie at the offset of the value inside the
                     // `Nullable`.
                     Nested::Nullable(n) => {
+                        // The batch reads the flag in place, and the flag lies
+                        // outside every field under it, so the debug check
+                        // holds the whole `Nullable` to its container. A plain
+                        // struct holds no byte that the batch reads beside
+                        // its fields.
                         debug_assert_fits(offset, n.layout.footprint, container);
                         let route = [route, &[Hop::Flag(offset + n.layout.flag_offset)]].concat();
                         let value_base = offset + n.layout.value_offset;
