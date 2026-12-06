@@ -897,10 +897,15 @@ where
 
     // 2. write the elements end to end
     // A row without a list adds no element, so its two offsets are equal.
-    // Every element is present as a row, and only its own value can miss.
     let elements = lists().flat_map(Option::unwrap_or_default).map(Some);
+    // Every element is present as a row, and only its own value can miss.
+    let element_rows_can_miss = false;
     CopiedList {
-        all_elements: <L::Element as MaybeLeaf>::Leaf::copy_leaves(count, false, elements),
+        all_elements: <L::Element as MaybeLeaf>::Leaf::copy_leaves(
+            count,
+            element_rows_can_miss,
+            elements,
+        ),
         offsets,
         mask,
     }

@@ -46,7 +46,7 @@ pub(crate) struct NullableNested {
 pub(crate) struct OptionNested {
     pub(crate) fields: &'static [StructField],
     pub(crate) footprint: Footprint,
-    pub(crate) inner: Footprint,
+    pub(crate) payload: Footprint,
     pub(crate) find_payload: FindPayload,
 }
 
@@ -171,7 +171,7 @@ impl StructField {
             kind: FieldKind::Struct(Nested::Option(OptionNested {
                 fields: S::FIELDS,
                 footprint: Footprint::of::<Option<S>>(),
-                inner: Footprint::of::<S>(),
+                payload: Footprint::of::<S>(),
                 find_payload: option_payload::<S>,
             })),
         }

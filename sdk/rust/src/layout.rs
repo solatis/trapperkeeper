@@ -175,8 +175,10 @@ fn place_children(
                     Nested::Nullable(n) => {
                         debug_assert_fits(offset, n.layout.footprint, container);
                         let route = [route, &[Hop::Flag(offset + n.layout.flag_offset)]].concat();
-                        let inner = offset + n.layout.value_offset;
-                        place_children(child, n.fields, inner, container, &route, &path, places)?;
+                        let value_base = offset + n.layout.value_offset;
+                        place_children(
+                            child, n.fields, value_base, container, &route, &path, places,
+                        )?;
                     }
                     // The route gains the `Option` struct, and the fields of
                     // its `S` count from 0, because `S` becomes the base and
@@ -188,7 +190,16 @@ fn place_children(
                             find_payload: o.find_payload,
                         };
                         let route = [route, &[hop]].concat();
-                        place_children(child, o.fields, 0, o.inner, &route, &path, places)?;
+                        let start_of_payload = 0;
+                        place_children(
+                            child,
+                            o.fields,
+                            start_of_payload,
+                            o.payload,
+                            &route,
+                            &path,
+                            places,
+                        )?;
                     }
                 }
             }
@@ -216,7 +227,17 @@ impl<S: Fields> FieldPlaces<S> {
         let mut places = vec![None; tree.paths().len()];
         let start_of_s = 0;
         let s = Footprint::of::<S>();
-        place_children(tree.root(), S::FIELDS, start_of_s, s, &[], &[], &mut places)?;
+        let no_hops: &[Hop] = &[];
+        let root_path: &[Segment] = &[];
+        place_children(
+            tree.root(),
+            S::FIELDS,
+            start_of_s,
+            s,
+            no_hops,
+            root_path,
+            &mut places,
+        )?;
         Ok(Self {
             places,
             struct_type: PhantomData,
