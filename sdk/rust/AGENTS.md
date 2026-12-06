@@ -51,10 +51,11 @@ its results use, and it depends on the engine and on nothing of the server.
 `InPlaceValue` and `ListValue` for each type, so a new number type needs no
 line in `src/leaf.rs`. The tests in `src/tests.rs` need the type too: its case
 in `read_back`, its `TestValue` impl, through `test_ints!` for an int, and its
-line in `test_record!`. A new leaf type that is no number, such as `char`, is
-an impl of
+line in `test_record!`. A new leaf type that is no number is an impl of
 `sealed::Sealed`, of `LeafValue` and of `CopyLeaves` and a call of
-`list_values!` in `src/leaf.rs`. Its tests in `src/tests.rs` need its
+`list_values!` in `src/leaf.rs`. Where the adapter reads the type in place, as
+it reads `bool`, the type also needs a reader in place and an impl of
+`InPlaceValue`. Its tests in `src/tests.rs` need its
 `TestValue` impl, its case in `read_back` where its column has a layout of its
 own, and a line in `test_record!` with its plain, `Option` and four list
 fields.
