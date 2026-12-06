@@ -49,7 +49,8 @@ impl<'a> RecordMemory<'a> {
 }
 
 /// The address per record of the struct that holds a field under an `Option`
-/// struct, or `None` where a struct on the way is missing.
+/// struct, or `None` where a `Nullable` or `Option` struct between the record
+/// and that struct is missing.
 pub(crate) struct GatheredBases<'a> {
     bases: Vec<Option<*const u8>>,
     // Ties the addresses to the borrow of the slice, as in `RecordMemory`.
@@ -71,9 +72,8 @@ impl GatheredBases<'_> {
     }
 }
 
-/// The rows that a copier reads: the records of a slice, or the address per
-/// record of a struct under an `Option` struct, which is missing where a
-/// struct on the way is missing.
+/// The rows that a copier reads: the records of a slice, or the gathered
+/// address per record of a struct under an `Option` struct.
 #[derive(Clone, Copy)]
 pub(crate) enum Rows<'r, 'a> {
     Records(RecordMemory<'a>),
@@ -89,7 +89,8 @@ impl<'a> Rows<'_, 'a> {
         }
     }
 
-    /// Whether a row can be missing, so that a column needs a mask.
+    /// Returns whether a row can be missing. Only a gathered row can be, and a
+    /// column of gathered rows needs a mask.
     fn can_miss(&self) -> bool {
         matches!(self, Self::Gathered(_))
     }
@@ -134,8 +135,8 @@ pub(crate) unsafe fn option_payload<S>(at: *const u8) -> Option<*const u8> {
     option.as_ref().map(|s| std::ptr::from_ref(s).cast::<u8>())
 }
 
-/// Finds the struct inside an `Option` struct of one record, as
-/// `option_payload` does for one type.
+/// Finds the struct inside an `Option` struct of one record. Each `Option<S>`
+/// field holds `option_payload::<S>` for its own `S`.
 pub(crate) type FindPayload = unsafe fn(*const u8) -> Option<*const u8>;
 
 /// Returns the values of the field at `offset` in each record, a record's
@@ -247,8 +248,9 @@ fn push_missing(mask: &mut Option<Vec<u8>>, missing: bool) {
     }
 }
 
-/// Marks missing each row of the byte mask `mask` that `missing`, one byte per
-/// row, marks missing.
+/// Sets each byte of `mask` that `missing` marks missing, so that `mask` marks
+/// a row missing where either mask does. Both masks hold one byte for each of
+/// the same rows.
 pub(crate) fn mark_missing(mask: &mut [u8], missing: impl Iterator<Item = u8>) {
     for (m, x) in mask.iter_mut().zip(missing) {
         // A byte that is not zero means missing in each mask, so their OR is
@@ -266,6 +268,8 @@ fn merge_masks(mask: Option<Vec<u8>>, missing: Option<Vec<u8>>) -> Option<Vec<u8
             Some(mask)
         }
         (mask, None) => mask,
+        // `read_field` builds `missing` over the records that the copy reads,
+        // so it holds one byte per value of the copy.
         (None, missing) => missing,
     }
 }
@@ -436,8 +440,8 @@ pub struct NullableLeaf {
 }
 
 /// The layout of one `Nullable<T>`: its footprint and the offsets of its flag
-/// and of its value inside it. The description of a `Nullable` leaf and of a
-/// `Nullable` struct both hold one.
+/// and of its value inside it. `NullableLeaf` and the `NullableNested` of
+/// `fields.rs` both hold one.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NullableLayout {
     pub(crate) footprint: Footprint,
@@ -562,15 +566,16 @@ impl<T: PartialEq> PartialEq for Nullable<T> {
 /// # Safety
 ///
 /// As for `stride_field`, with a `T` at `offset`, and `marking` covers the
-/// records of the slice.
+/// records of the slice. `C` is the engine number type of `T`.
 unsafe fn read_number<'a, T, C: Number>(
     records: RecordMemory<'a>,
     offset: usize,
     marking: Marking<'a>,
 ) -> Column<'a> {
-    // `T` and `C` have one size and alignment, and every bit pattern of a `T`
-    // is a valid `C`. That holds for a number read as itself and for `isize`
-    // and `usize` read as the int of their width.
+    // `T` and `C` have one size and alignment. The caller's `C` is the engine
+    // number type of `T`, so every bit pattern of a `T` is a valid `C`: a
+    // number is read as itself, and `isize` and `usize` as the int of their
+    // width.
     const { assert!(size_of::<T>() == size_of::<C>() && align_of::<T>() == align_of::<C>()) };
     // SAFETY: the caller's promise for `T` holds for `C`, as the note above
     // says.
@@ -760,7 +765,9 @@ trait CopyLeaves: LeafValue + Sized {
 /// batch owns, through the writer of its leaf type. A missing row is a missing
 /// value.
 ///
-/// `E` is `'static` so that the function fits `CopyField`.
+/// `CopyField` is the type of a copier that takes rows of any lifetime, so
+/// `E` cannot name the lifetime of the rows and is `'static`. A `&str` field is
+/// copied as `&'static str`, as the impl of `LeafValue for &str` says.
 ///
 /// # Safety
 ///
@@ -770,8 +777,6 @@ where
     E: MaybeLeaf + 'static,
     E::Leaf: CopyLeaves,
 {
-    // Reads each row's field in row order, so row `i` of the column is row
-    // `i`.
     let fields = (0..rows.len()).map(|row| {
         // SAFETY: `row` is below the number of rows, and the caller promises
         // an `E` at `offset` of each present row.
@@ -859,8 +864,8 @@ fn offsets_of<'a, E: 'a>(
 }
 
 /// Copies the list field of type `L` at `offset` of each row once per batch:
-/// the elements of all lists end to end, and one offset per row. A missing
-/// row holds no list.
+/// the elements of all lists end to end, and the offsets at which each row's
+/// list starts and ends. A missing row holds no list.
 ///
 /// `L` is `'static` so that the function fits `CopyList`, as at `copy_field`.
 ///
@@ -876,15 +881,14 @@ where
     L: ListForm + 'static,
     <L::Element as MaybeLeaf>::Leaf: CopyLeaves,
 {
-    // The function reads each record's list twice: once for its length and
-    // once for its elements. The engine then reads every list of the batch
-    // from one element column. The engine evaluates a batch in chunks of
-    // `CHUNK_ROWS` rows, and a search such as `"vip" in tags` then prepares
-    // its comparison with `"vip"` once per chunk, where a column per record
-    // would prepare it once per record.
+    // The function reads each row's list twice: once for its length and once
+    // for its elements. The engine then searches every list of the batch in
+    // one element column. It prepares the comparison of a search such as
+    // `"vip" in tags` once for each chunk of `CHUNK_ROWS` rows, where a column
+    // per record would need it once per record.
     //
-    // 1. It walks the rows and writes one offset per row and the mask of the
-    //    rows without a list. It runs first, because it counts the elements,
+    // 1. It walks the rows and writes the offsets and the mask of the rows
+    //    without a list. It runs first, because it counts the elements,
     //    and the count sizes the buffers of the second pass.
     // 2. It walks the rows again and writes the elements of every list end to
     //    end through the writer of the leaf type. The second walk reads the
