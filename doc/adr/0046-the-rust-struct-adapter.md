@@ -84,8 +84,8 @@ reads the fields under it where they lie. A struct without `Default` builds a
 missing value with `none_with(filler)`, and two missing values compare equal
 whatever their fillers hold (owner, 2026-12-06). The adapter reads the
 numbers and booleans under a `Nullable` struct in place and marks them
-missing where the struct's flag is set. A field under one flag reads the flag
-bytes of its records, one per record where they lie, as its byte mask. A field
+missing where the struct's flag is set. A field under one flag takes the flag
+bytes of the records, read where they lie, as its byte mask. A field
 under two or more flags, such as a `Nullable` number in a `Nullable` struct,
 gets a byte mask that the batch writes as the OR of the flags (owner,
 2026-12-06).
@@ -98,8 +98,9 @@ field is missing where any struct between the record and the field is
 missing. For each such field, the adapter finds per record the address of the
 struct that holds the field, through every `Nullable` and `Option` struct
 above it. Fields under one `Option` struct do not share these addresses, so a
-rule set that reads k such fields finds them k times per record, and no cache
-of the addresses is needed (owner, 2026-12-06).
+rule set that reads k such fields finds them k times per record. Sharing them
+would need a cache of the addresses keyed by the path to the `Option` struct,
+and the adapter keeps no such cache (owner, 2026-12-06).
 
 A rule path through nested structs reaches a field by adding the offsets
 along the path. The adapter walks the rule set's field tree from its root
