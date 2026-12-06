@@ -359,9 +359,9 @@ fn cell_under<'r, S: TestStruct>(s: Option<&'r S>, path: &str) -> Cell<'r> {
     s.map_or(Cell::Missing, |s| s.cell_at(path))
 }
 
-/// The innermost test struct, with a field of each shape that a struct under
-/// a `Nullable` reads differently: a plain number, a `Nullable` number, an
-/// `Option` number, a text and a list.
+/// The innermost test struct, with a field of each shape that the adapter
+/// reads in its own way: a plain number, a `Nullable` number, an `Option`
+/// number, a text and a list.
 pub(crate) struct Pair {
     pub(crate) p_u32: u32,
     pub(crate) n_u16: Nullable<u16>,
@@ -406,8 +406,8 @@ impl TestStruct for Pair {
     }
 }
 
-/// A plain struct inside `Shell`, which keeps the route of the struct around
-/// it.
+/// A plain struct inside `Shell`. Its field is missing wherever the `Shell`
+/// around it is missing, which the property checks.
 pub(crate) struct Pos {
     pub(crate) p_u32: u32,
 }
@@ -952,9 +952,9 @@ unsafe impl Fields for SixteenBytes {
 /// An array of 32 bytes, which stands in for a struct.
 type ThirtyTwoBytes = [u64; 4];
 
-// SAFETY: none. The impl lists an `Option<EightBytes>` at offset 0, which fits
-// the 32 bytes, and `EightBytes` lists a `u64` at offset 8 of its own 8 bytes.
-// `find` reads no memory.
+// SAFETY: none. The impl lists an `Option<EightBytes>` of 16 bytes at offset 0,
+// which fits the 32 bytes, and `EightBytes` lists a `u64` at offset 8 of its
+// own 8 bytes. `find` reads no memory.
 unsafe impl Fields for ThirtyTwoBytes {
     const FIELDS: &'static [StructField] = &[StructField::option_nested::<EightBytes>("o", 0)];
 }
@@ -978,7 +978,9 @@ unsafe impl Fields for FourBytes {
         &[StructField::nullable_nested::<EightSmallBytes>("n", 0)];
 }
 
-/// An array of 5 bytes, which stands in for a struct.
+/// An array of 5 bytes, which stands in for a struct. A type has one `Fields`
+/// impl, and `FourBytes` holds the `Nullable` case, so the `Option` case takes
+/// another size of array.
 type FiveBytes = [u8; 5];
 
 // SAFETY: none. An `Option<EightSmallBytes>` takes 9 bytes, so at offset 0 it
@@ -989,10 +991,8 @@ unsafe impl Fields for FiveBytes {
 }
 
 /// Returns whether `find` panics on the fields of `S` that the rule `text`
-/// reads. `find` holds each placed field, and each `Nullable` or `Option`
-/// struct on its way, against its container. Each impl that the tests pass
-/// here lists one field on the way to the field that the rule reads, so only
-/// that check can make `find` panic.
+/// reads. Each impl that the tests pass here breaks one size check of `find`
+/// and keeps every other, so a panic shows that check.
 #[cfg(debug_assertions)]
 fn find_panics<S: Fields>(text: &str) -> bool {
     let program = program(&[text]);
@@ -1004,10 +1004,12 @@ fn find_panics<S: Fields>(text: &str) -> bool {
     .is_err()
 }
 
-/// `find` checks each placed field against its container: the outer struct,
-/// or the struct under the last `Option` struct on its route. The property
-/// test runs the same check over every field of `TestRecord`, each of which
-/// fits, so the check also accepts a field that fits.
+/// `find` checks each placed field, and each `Nullable` or `Option` struct on
+/// its way, against its container: the outer struct, or the struct under the
+/// last `Option` struct on the way. A `Nullable` lies at a fixed offset of the
+/// struct around it, so it changes no container. The property test runs the
+/// same checks over every field of `TestRecord`, each of which fits, so the
+/// checks also accept a field that fits.
 #[cfg(debug_assertions)]
 #[test]
 fn find_checks_each_placed_field_against_its_container() {
@@ -1020,8 +1022,9 @@ fn find_checks_each_placed_field_against_its_container() {
             "nested_field_past_the_end",
             find_panics::<SixteenBytes>("n.x is None"),
         ),
-        // The field `a` lies at offset 8 of a struct of 8 bytes. Counted from
-        // the start of the 32-byte array, it would fit.
+        // The field `a` lies at offset 8 of a struct of 8 bytes. The `Option`
+        // takes 16 bytes at offset 0, so `a`, which ends 16 bytes into the
+        // payload, ends inside the 32 bytes of the array.
         (
             "option_field_past_its_struct",
             find_panics::<ThirtyTwoBytes>("o.a is None"),
