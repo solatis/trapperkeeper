@@ -1,7 +1,9 @@
 //! The trait through which a struct type lists its fields, and the
 //! description of one field.
 
-use crate::leaf::{Footprint, InPlaceValue, Leaf, LeafList, LeafValue, ListValue, NullableLeaf};
+use crate::leaf::{
+    Footprint, InPlaceValue, Leaf, LeafList, LeafValue, ListValue, NullableLayout, NullableLeaf,
+};
 
 /// How a field holds what a rule reads as one value: a leaf value plain, as an
 /// `Option` or as a `Nullable`, or a list of leaf values plain or as an
@@ -29,14 +31,29 @@ impl Value {
     }
 }
 
+/// A field of type `Nullable<S>`: the fields of `S` and the layout of
+/// `Nullable<S>`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NullableNested {
+    pub(crate) fields: &'static [StructField],
+    pub(crate) layout: NullableLayout,
+}
+
+/// A nested struct and how its field holds it: plainly or as a `Nullable`.
+/// Each struct is described by its own list of fields, whose offsets count
+/// from the start of that struct.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Nested {
+    Plain(&'static [StructField]),
+    Nullable(NullableNested),
+}
+
 /// What a struct field holds: a value that a rule reads whole, such as a leaf
 /// value or a list, or a nested struct.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FieldKind {
     Value(Value),
-    // A nested struct, described by its own list of fields, whose offsets
-    // count from the start of the nested struct.
-    Struct(&'static [StructField]),
+    Struct(Nested),
 }
 
 /// One field of a struct: the key that rules use for it, its byte offset in
@@ -112,7 +129,22 @@ impl StructField {
         Self {
             key,
             offset,
-            kind: FieldKind::Struct(fields),
+            kind: FieldKind::Struct(Nested::Plain(fields)),
+        }
+    }
+
+    /// Returns a field of type `Nullable<S>` for a struct `S`. The crate reads
+    /// the numbers and booleans under it where they lie in the slice of
+    /// structs.
+    #[must_use]
+    pub const fn nullable_nested<S: Fields>(key: &'static str, offset: usize) -> Self {
+        Self {
+            key,
+            offset,
+            kind: FieldKind::Struct(Nested::Nullable(NullableNested {
+                fields: S::FIELDS,
+                layout: NullableLayout::of::<S>(),
+            })),
         }
     }
 }
@@ -125,10 +157,11 @@ impl StructField {
 /// For each `StructField` of `FIELDS`, `offset` is the offset in `Self` of a
 /// field of the type that the constructor names: `T` for `plain::<T>`,
 /// `Option<T>` for `option::<T>`, `Nullable<T>` for `nullable::<T>`, `L` for
-/// `list::<L>` and `Option<L>` for `option_list::<L>`. For
-/// `nested`, the field is a struct, and the list given to `nested` describes
-/// its fields under the same contract, with offsets from the start of the
-/// nested struct. Every listed field is aligned for its type, so a
+/// `list::<L>`, `Option<L>` for `option_list::<L>` and `Nullable<S>` for
+/// `nullable_nested::<S>`, where `S` describes its fields under the same
+/// contract. For `nested`, the field is a struct, and the list given to
+/// `nested` describes its fields under the same contract, with offsets from
+/// the start of the nested struct. Every listed field is aligned for its type, so a
 /// `#[repr(packed)]` struct can implement the trait only when each field it
 /// lists has an alignment of 1, such as a `u8` or a `bool`.
 /// `core::mem::offset_of!` gives the offset.

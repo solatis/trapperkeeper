@@ -11,13 +11,15 @@ use std::mem::offset_of;
 // pipeline does. A pipeline that builds a `Rule` in code still needs the
 // engine's `parse` and `Action`.
 use trapperkeeper::{
-    BoundRules, Fields, Outcome, Outcomes, Refused, Rule, RuleOutcome, Segment, StructField,
-    StructValue, Unbindable, Unsupported,
+    BoundRules, Fields, Nullable, Outcome, Outcomes, Refused, Rule, RuleOutcome, Segment,
+    StructField, StructValue, Unbindable, Unsupported,
 };
 use trapperkeeper_engine::{Action, parse};
 use uuid::Uuid;
 
-/// The address of an order, nested in it.
+/// An address of an order, nested in it. `Default` lets a missing
+/// `Nullable<Address>` be built with `Nullable::none`.
+#[derive(Default)]
 struct Address {
     city: String,
 }
@@ -31,9 +33,9 @@ unsafe impl Fields for Address {
 
 /// An order as a pipeline might hold it. Two keys differ from the Rust names,
 /// as rules written for another SDK name them. The rules read only `total`,
-/// `tags`, `labels` and `address`, so the other fields only show that a
-/// struct with a renamed key, a text and an `Option` describes its fields and
-/// binds.
+/// `tags`, `labels`, `address` and `shipping`, so the other fields only show
+/// that a struct with a renamed key, a text and an `Option` describes its
+/// fields and binds.
 struct Order<'a> {
     customer_id: u64,
     total: f64,
@@ -42,6 +44,7 @@ struct Order<'a> {
     tags: Vec<String>,
     labels: Vec<String>,
     address: Address,
+    shipping: Nullable<Address>,
 }
 
 // SAFETY: `offset_of!` gives the offset of each field, and the constructor of
@@ -55,11 +58,12 @@ unsafe impl<'a> Fields for Order<'a> {
         StructField::list::<Vec<String>>("tags", offset_of!(Self, tags)),
         StructField::list::<Vec<String>>("labels", offset_of!(Self, labels)),
         StructField::nested("address", offset_of!(Self, address), Address::FIELDS),
+        StructField::nullable_nested::<Address>("shipping", offset_of!(Self, shipping)),
     ];
 }
 
-/// Returns an order with the given total and tags, and fixed values
-/// elsewhere.
+/// Returns an order with the given total and tags, without a shipping
+/// address, and with fixed values elsewhere.
 fn order(total: f64, tags: &[&str]) -> Order<'static> {
     Order {
         customer_id: 7,
@@ -71,6 +75,7 @@ fn order(total: f64, tags: &[&str]) -> Order<'static> {
         address: Address {
             city: "Lyon".to_owned(),
         },
+        shipping: Nullable::none(),
     }
 }
 
@@ -125,6 +130,26 @@ fn a_rule_searches_a_list_field() {
         got,
         [Outcome::NotMatched, Outcome::Matched, Outcome::Matched]
     );
+}
+
+/// The real engine reads a field under a missing `Nullable` struct through the
+/// bound rule set as missing, so a comparison with it does not match.
+#[test]
+fn a_rule_reads_a_field_under_a_missing_struct() {
+    let bound = BoundRules::<Order<'_>>::new(&[rule(1, r#"shipping.city == "Lyon""#)])
+        .expect("the rules bind");
+    let shipped = Order {
+        shipping: Nullable::some(Address {
+            city: "Lyon".to_owned(),
+        }),
+        ..order(1.0, &[])
+    };
+    let orders = [shipped, order(1.0, &[])];
+    let outcomes = bound.evaluate(&orders);
+    let got = (0..orders.len())
+        .map(|row| outcomes.rules()[0].outcome(row))
+        .collect::<Vec<_>>();
+    assert_eq!(got, [Outcome::Matched, Outcome::NotMatched]);
 }
 
 /// Binding refuses a rule that reads a nested struct as a value, and the error

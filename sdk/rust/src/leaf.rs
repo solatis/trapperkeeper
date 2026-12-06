@@ -1,6 +1,7 @@
 //! The types of a struct field that has no fields of its own, how the adapter
-//! reads each of them, and `Nullable`. The module also holds the list types
-//! and the copy of their elements. The adapter is the code of this crate that
+//! reads each of them, and `Nullable`, which holds a number, a boolean or a
+//! struct that may be missing. The module also holds the list types and the
+//! copy of their elements. The adapter is the code of this crate that
 //! builds the engine's columns over a slice of structs, and a batch is one
 //! such slice.
 
@@ -168,6 +169,21 @@ fn push_missing(mask: &mut Option<Vec<u8>>, missing: bool) {
     }
 }
 
+/// Returns the byte mask that marks a row missing where `mask` or `missing`
+/// marks it, two masks of one byte per row, either of which may be absent.
+fn merge_masks(mask: Option<Vec<u8>>, missing: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    match (mask, missing) {
+        (Some(mut mask), Some(missing)) => {
+            for (m, x) in mask.iter_mut().zip(&missing) {
+                *m |= x;
+            }
+            Some(mask)
+        }
+        (mask, None) => mask,
+        (None, missing) => missing,
+    }
+}
+
 /// Returns the marking of a column whose values a batch wrote with `mask`.
 /// Values without a mask cannot be missing, so each of their rows has a
 /// value.
@@ -185,6 +201,15 @@ pub(crate) struct Copied<'a> {
 }
 
 impl Copied<'_> {
+    /// Returns the copy with each row also marked missing where `missing`,
+    /// one byte per row, holds a byte that is not zero.
+    pub(crate) fn with_missing(self, missing: Option<Vec<u8>>) -> Self {
+        Self {
+            mask: merge_masks(self.mask, missing),
+            ..self
+        }
+    }
+
     /// Returns the column over what the batch wrote.
     pub(crate) fn column(&self) -> Column<'_> {
         let marking = marking_of(self.mask.as_deref());
@@ -217,6 +242,15 @@ pub(crate) struct CopiedList<'a> {
 }
 
 impl CopiedList<'_> {
+    /// Returns the copy with each record's list also marked missing where
+    /// `missing`, one byte per record, holds a byte that is not zero.
+    pub(crate) fn with_missing(self, missing: Option<Vec<u8>>) -> Self {
+        Self {
+            mask: merge_masks(self.mask, missing),
+            ..self
+        }
+    }
+
     /// Returns the column of the elements of all lists, which `column`
     /// borrows.
     pub(crate) fn all_elements(&self) -> Column<'_> {
@@ -261,7 +295,7 @@ pub(crate) struct Footprint {
 
 impl Footprint {
     /// Returns the footprint of `T`.
-    const fn of<T>() -> Self {
+    pub(crate) const fn of<T>() -> Self {
         Self {
             size: size_of::<T>(),
             align: align_of::<T>(),
@@ -315,7 +349,8 @@ pub struct NullableLeaf {
 }
 
 /// The layout of one `Nullable<T>`: its footprint and the offsets of its flag
-/// and of its value inside it.
+/// and of its value inside it. The description of a `Nullable` leaf and of a
+/// `Nullable` struct both hold one.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NullableLayout {
     pub(crate) footprint: Footprint,
@@ -325,7 +360,7 @@ pub(crate) struct NullableLayout {
 
 impl NullableLayout {
     /// Returns the layout of `Nullable<T>`.
-    const fn of<T: InPlaceValue>() -> Self {
+    pub(crate) const fn of<T>() -> Self {
         Self {
             footprint: Footprint::of::<Nullable<T>>(),
             flag_offset: offset_of!(Nullable<T>, missing),
@@ -359,7 +394,7 @@ pub trait LeafValue: sealed::Sealed {
 }
 
 /// A leaf type that the adapter reads in place: a number or a boolean. Only
-/// these can be the value of a `Nullable`.
+/// these can be a `Nullable` leaf field.
 pub trait InPlaceValue: LeafValue + Copy + Default {
     const NULLABLE: NullableLeaf;
 }
@@ -370,35 +405,36 @@ pub trait ListValue: sealed::Sealed {
     const LIST: LeafList;
 }
 
-/// A number or a boolean that may be missing. A struct that holds its
-/// optional values as `Nullable` costs no copy per batch, where `Option`
-/// costs one.
+/// A value that may be missing: a number, a boolean or a struct. A struct that
+/// holds its optional values as `Nullable` costs no copy per batch for the
+/// numbers and booleans in it, where `Option` costs one.
 // `repr(C)` fixes the layout of every `Nullable<T>`: the flag first and the
 // value after it.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Nullable<T: InPlaceValue> {
+#[derive(Debug, Clone, Copy)]
+pub struct Nullable<T> {
     // A byte that is not zero means no value, as in the engine's byte mask, so
     // the adapter reads the flags in place as the column's marking.
     missing: u8,
-    // A missing value holds `T::default()`, so every value is a valid `T` when
-    // the engine reads it.
+    // A missing value still holds a valid `T`, because the adapter reads every
+    // value and every field under a missing struct where it lies.
     value: T,
 }
 
-impl<T: InPlaceValue> Nullable<T> {
+impl<T> Nullable<T> {
     /// Returns a present value.
     #[must_use]
     pub const fn some(value: T) -> Self {
         Self { missing: 0, value }
     }
 
-    /// Returns a missing value.
+    /// Returns a missing value that holds `filler`, for a `T` without
+    /// `Default`. The crate never reads `filler` as a value.
     #[must_use]
-    pub fn none() -> Self {
+    pub const fn none_with(filler: T) -> Self {
         Self {
             missing: 1,
-            value: T::default(),
+            value: filler,
         }
     }
 
@@ -406,6 +442,28 @@ impl<T: InPlaceValue> Nullable<T> {
     #[must_use]
     pub fn get(self) -> Option<T> {
         (self.missing == 0).then_some(self.value)
+    }
+
+    /// Returns a reference to the value, or `None` when it is missing.
+    #[must_use]
+    pub fn as_ref(&self) -> Option<&T> {
+        (self.missing == 0).then_some(&self.value)
+    }
+}
+
+impl<T: Default> Nullable<T> {
+    /// Returns a missing value.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::none_with(T::default())
+    }
+}
+
+// Two missing values are equal whatever their fillers hold, so a value built
+// with `none_with` equals one built with `none`.
+impl<T: PartialEq> PartialEq for Nullable<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_ref() == other.as_ref()
     }
 }
 
@@ -958,7 +1016,9 @@ mod tests {
     use std::cell::Cell;
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    use super::Words;
+    use proptest::prelude::*;
+
+    use super::{Nullable, Words};
 
     /// `Words::write` panics before it takes a value when `len` values take
     /// more bytes than a `usize` counts.
@@ -976,5 +1036,16 @@ mod tests {
         }));
         assert!(written.is_err(), "the size wrapped");
         assert!(!taken.get(), "a value was taken");
+    }
+
+    proptest! {
+        /// Two missing `Nullable` values are equal whatever their fillers
+        /// hold, and a missing value is never equal to a present one.
+        #[test]
+        fn missing_nullables_are_equal_whatever_they_hold(a: u32, b: u32) {
+            prop_assert_eq!(Nullable::none_with(a), Nullable::none_with(b));
+            prop_assert_eq!(Nullable::none_with(a), Nullable::<u32>::none());
+            prop_assert_ne!(Nullable::none_with(a), Nullable::some(a));
+        }
     }
 }

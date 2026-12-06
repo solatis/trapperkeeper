@@ -72,9 +72,22 @@ times, so the element count is not bounded by memory.
 The crate also offers `Nullable<T>`, `#[repr(C)] { missing: u8, value: T }`,
 for a number or a boolean that may be missing. The adapter reads its flag
 byte as the engine's byte mask, where a byte that is not zero means no value,
-so it reads a `Nullable` field in place. The docs recommend `Nullable` over `Option` for
-that reason (owner, 2026-12-05). `Nullable` offers `some`, `none` and `get`,
-and no conversion from or to `Option`, because no pipeline asks for one yet.
+so it reads a `Nullable` field in place. The docs recommend `Nullable` over
+`Option` for that reason (owner, 2026-12-05). `Nullable` offers `some`,
+`none`, `none_with`, `get` and `as_ref`, and no conversion from or to
+`Option`, because no pipeline asks for one yet.
+
+A nested struct may be missing as a `Nullable<S>` (owner, 2026-12-06), with
+the same `Nullable` type as a number, so a user learns one wrapper for one
+idea. A missing `Nullable<S>` still holds a valid `S`, because the adapter
+reads the fields under it where they lie. A struct without `Default` builds a
+missing value with `none_with(filler)`, and two missing values compare equal
+whatever their fillers hold (owner, 2026-12-06). The adapter reads the
+numbers and booleans under a `Nullable` struct in place and marks them
+missing where the struct's flag is set. A field under one flag reads that flag
+column in place as its byte mask. A field under two or more flags, such as a
+`Nullable` number in a `Nullable` struct, gets a byte mask that the batch
+writes as the OR of the flags (owner, 2026-12-06).
 
 A rule path through nested structs reaches a field by adding the offsets
 along the path. The adapter walks the rule set's field tree from its root
@@ -140,6 +153,13 @@ because `user is None` would then be true where another SDK answers false
 
 We rejected an error for a path that the struct does not have, because a
 record without the field is an ordinary case of a schema that varies.
+
+We rejected a separate `NullableStruct` wrapper, because a user would then
+learn two wrappers for one idea (owner, 2026-12-06). We rejected `MaybeUninit`
+inside `Nullable`, because the adapter would read uninitialized memory under a
+missing struct. We rejected a written mask for every field under a `Nullable`
+struct, because it writes a byte per record where one flag column read in
+place serves (owner, 2026-12-06).
 
 We rejected copying an `Option` of a nested struct in this decision, because
 the adapter would copy every field under it on every batch (owner,

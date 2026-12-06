@@ -3,17 +3,28 @@
 
 use std::fmt;
 use std::marker::PhantomData;
-use std::mem::{align_of, size_of};
 
 use trapperkeeper_engine::Segment;
 use trapperkeeper_engine::plan::{FieldNode, FieldTree};
 
-use crate::fields::{FieldKind, Fields, StructField, Value};
+use crate::fields::{FieldKind, Fields, Nested, StructField, Value};
+use crate::leaf::Footprint;
+
+/// One step from a record toward the struct that holds a field.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Hop {
+    /// The flag of a `Nullable`, at this offset from the start of the record.
+    /// A byte that is not zero means that the `Nullable` and every field
+    /// under it are missing.
+    Flag(usize),
+}
 
 /// Where a field that the rules read lies in a struct, and how `StructBatch`
-/// reads it.
-#[derive(Debug, Clone, Copy)]
+/// reads it: the route of hops from the record to the field, the field's
+/// offset in the record, and its type.
+#[derive(Debug, Clone)]
 pub(crate) struct Place {
+    pub(crate) route: Vec<Hop>,
     pub(crate) offset: usize,
     pub(crate) value: Value,
 }
@@ -52,42 +63,45 @@ impl fmt::Display for StructValue {
 
 impl std::error::Error for StructValue {}
 
-/// Asserts in a debug build that the field at `place` lies inside `S` and is
-/// aligned for its type.
-fn debug_assert_fits<S>(place: Place) {
-    let field = place.value.footprint();
-    // The field's last byte must lie inside one struct, or the read of the
+/// Asserts in a debug build that a field of footprint `field` at `offset` lies
+/// inside a container of footprint `container` and is aligned for its type.
+/// The container is the outer struct.
+fn debug_assert_fits(offset: usize, field: Footprint, container: Footprint) {
+    // The field's last byte must lie inside its container, or the read of the
     // last record runs past the slice.
     debug_assert!(
-        place
-            .offset
+        offset
             .checked_add(field.size)
-            .is_some_and(|end| end <= size_of::<S>()),
+            .is_some_and(|end| end <= container.size),
         "a field of {} bytes at offset {} of a struct of {} bytes",
         field.size,
-        place.offset,
-        size_of::<S>()
+        offset,
+        container.size
     );
-    // A struct lies at an address that is a multiple of its own alignment, so
-    // the field is aligned in every record only when its offset is a multiple
-    // of its alignment and the struct's alignment is at least as large. A
-    // packed struct or an array of bytes has alignment 1.
+    // A container lies at an address that is a multiple of its own alignment,
+    // so the field is aligned in every record only when its offset is a
+    // multiple of its alignment and the container's alignment is at least as
+    // large. A packed struct or an array of bytes has alignment 1.
     debug_assert!(
-        place.offset.is_multiple_of(field.align) && align_of::<S>() >= field.align,
+        offset.is_multiple_of(field.align) && container.align >= field.align,
         "a field aligned to {} at offset {} of a struct aligned to {}",
         field.align,
-        place.offset,
-        align_of::<S>()
+        offset,
+        container.align
     );
 }
 
-/// Places the fields below `node` among `fields`, which lie at `base` in `S`,
-/// and recurses into each nested struct. `prefix` is the path from the root
-/// to `node`. Fails at a field that ends at a nested struct.
-fn place_children<S>(
+/// Places the fields below `node` among `fields`, which lie at `base` inside a
+/// container of footprint `container`, and recurses into each nested struct.
+/// `route` leads from the record to the struct of `fields`, and `prefix` is
+/// the path from the root to `node`. Fails at a field that ends at a nested
+/// struct.
+fn place_children(
     node: &FieldNode,
     fields: &'static [StructField],
     base: usize,
+    container: Footprint,
+    route: &[Hop],
     prefix: &[Segment],
     places: &mut [Option<Place>],
 ) -> Result<(), StructValue> {
@@ -106,12 +120,26 @@ fn place_children<S>(
         match field.kind {
             FieldKind::Value(value) => {
                 if let Some(number) = child.field() {
-                    let place = Place { offset, value };
                     // `Strided::from_raw` checks only that the first value is
                     // aligned and that the stride suits the type, so it passes
                     // a wrong offset that stays aligned. A debug build also
-                    // checks each placed field against the size of `S`.
-                    debug_assert_fits::<S>(place);
+                    // checks each placed field against its container.
+                    debug_assert_fits(offset, value.footprint(), container);
+                    let place = match value {
+                        // The walk places the value of a `Nullable` leaf as a
+                        // plain value under its flag, so the batch treats the
+                        // leaf's own flag as it treats the flag of a struct.
+                        Value::Nullable(n) => Place {
+                            route: [route, &[Hop::Flag(offset + n.layout.flag_offset)]].concat(),
+                            offset: offset + n.layout.value_offset,
+                            value: Value::Plain(n.leaf),
+                        },
+                        _ => Place {
+                            route: route.to_vec(),
+                            offset,
+                            value,
+                        },
+                    };
                     // `find` gives `places` one entry per field of the tree,
                     // and the tree numbers its fields from 0, so `number` lies
                     // inside it.
@@ -121,14 +149,27 @@ fn place_children<S>(
                 // as `name.first` where `name` is a text and `tags[0]` where
                 // `tags` is a list.
             }
-            FieldKind::Struct(inner) => {
+            FieldKind::Struct(nested) => {
                 let path = [prefix, std::slice::from_ref(segment)].concat();
                 if child.field().is_some() {
                     return Err(StructValue { path });
                 }
-                // The nested fields lie at the nested struct's own offset, so
-                // `user.address.city` lies at the sum of three offsets.
-                place_children::<S>(child, inner, offset, &path, places)?;
+                match nested {
+                    // The nested fields lie at the nested struct's own offset,
+                    // so `user.address.city` lies at the sum of three offsets.
+                    Nested::Plain(inner) => {
+                        place_children(child, inner, offset, container, route, &path, places)?;
+                    }
+                    // The route gains the struct's flag, and the fields of the
+                    // struct lie at the offset of the value inside the
+                    // `Nullable`.
+                    Nested::Nullable(n) => {
+                        debug_assert_fits(offset, n.layout.footprint, container);
+                        let route = [route, &[Hop::Flag(offset + n.layout.flag_offset)]].concat();
+                        let inner = offset + n.layout.value_offset;
+                        place_children(child, n.fields, inner, container, &route, &path, places)?;
+                    }
+                }
             }
         }
     }
@@ -153,7 +194,8 @@ impl<S: Fields> FieldPlaces<S> {
         // reads it as missing on every record.
         let mut places = vec![None; tree.paths().len()];
         let start_of_s = 0;
-        place_children::<S>(tree.root(), S::FIELDS, start_of_s, &[], &mut places)?;
+        let s = Footprint::of::<S>();
+        place_children(tree.root(), S::FIELDS, start_of_s, s, &[], &[], &mut places)?;
         Ok(Self {
             places,
             struct_type: PhantomData,
@@ -171,20 +213,17 @@ impl<S: Fields> FieldPlaces<S> {
 mod tests {
     use std::panic::catch_unwind;
 
-    use super::{Place, debug_assert_fits};
-    use crate::fields::Value;
-    use crate::leaf::{InPlaceValue, LeafValue};
+    use super::debug_assert_fits;
+    use crate::leaf::{Footprint, InPlaceValue, LeafValue};
 
     /// A struct of 16 bytes, aligned to 4.
     #[repr(C, align(4))]
     struct Block([u8; 16]);
 
-    /// A place of a plain `T` at `offset`.
-    fn plain<T: LeafValue>(offset: usize) -> Place {
-        Place {
-            offset,
-            value: Value::Plain(T::LEAF),
-        }
+    /// Runs the debug check of a field of footprint `field` at `offset` of a
+    /// `Block`.
+    fn fits_in_block(offset: usize, field: Footprint) {
+        debug_assert_fits(offset, field, Footprint::of::<Block>());
     }
 
     /// A debug build panics on a placed field that runs past the end of the
@@ -194,27 +233,21 @@ mod tests {
     fn a_field_that_does_not_fit_fails_the_debug_check() {
         // Each case fails one condition of the check alone.
         let cases: [(&str, fn()); 5] = [
-            ("past_the_end", || {
-                debug_assert_fits::<Block>(plain::<u32>(16));
-            }),
+            ("past_the_end", || fits_in_block(16, u32::LEAF.plain)),
             // An `Option<u32>` takes 8 bytes, so at offset 12 it ends at byte
             // 20 of the 16, where a plain `u32` would fit.
             ("option_past_the_end", || {
-                let value = Value::Option(u32::LEAF);
-                debug_assert_fits::<Block>(Place { offset: 12, value });
+                fits_in_block(12, u32::LEAF.option);
             }),
             // A `Nullable<u32>` takes 8 bytes too.
             ("nullable_past_the_end", || {
-                let value = Value::Nullable(u32::NULLABLE);
-                debug_assert_fits::<Block>(Place { offset: 12, value });
+                fits_in_block(12, u32::NULLABLE.layout.footprint);
             }),
-            ("misaligned_offset", || {
-                debug_assert_fits::<Block>(plain::<u32>(2));
-            }),
+            ("misaligned_offset", || fits_in_block(2, u32::LEAF.plain)),
             // A `[u8; 16]` holds a `u64` at offset 0, and its alignment of 1
             // is below the 8 of a `u64`.
             ("struct_aligned_below_the_field", || {
-                debug_assert_fits::<[u8; 16]>(plain::<u64>(0));
+                debug_assert_fits(0, u64::LEAF.plain, Footprint::of::<[u8; 16]>());
             }),
         ];
         for (name, case) in cases {

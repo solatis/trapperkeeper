@@ -2,8 +2,9 @@
 //! field with no fields of its own. `TestRecord` has a field of each leaf
 //! type, plain and as `Option`, a `Nullable` of each number and boolean type,
 //! four list fields of each leaf type, a field whose key differs from its Rust
-//! name, and a struct nested two deep. The rule sets come from the engine's
-//! `parse` and `plan`.
+//! name, a struct nested two deep, and a `Shell` as a `Nullable` that holds a
+//! `Pair` as a second `Nullable`. The rule sets come from the engine's `parse`
+//! and `plan`.
 //!
 //! The property test `each_column_reads_the_values_of_its_records` compares
 //! each column with the values of the fields of its records, so a wrong offset
@@ -39,18 +40,21 @@ pub(crate) struct Drawn {
 }
 
 /// More words and flags than the fields of `TestRecord` take. The fields take
-/// at most 264 words, most of them for the lists of numbers, which take up to
+/// at most 273 words, most of them for the lists of numbers, which take up to
 /// four words each.
 const DRAWS: usize = 320;
+
+/// The texts that the fields of `TestRecord` take: one for each of
+/// `p_string`, `o_string`, `p_str`, `o_str` and the `p_string` of each
+/// `Pair`, and three for each of the eight lists of texts.
+const TEXTS: usize = 29;
 
 /// Draws the values of one record.
 fn drawn() -> impl Strategy<Value = Drawn> {
     (
         vec(any::<u64>(), DRAWS),
         vec(any::<bool>(), DRAWS),
-        // One text for each of `p_string`, `o_string`, `p_str` and `o_str`,
-        // and three for each of the eight lists of texts.
-        vec(any::<String>(), 28),
+        vec(any::<String>(), TEXTS),
     )
         .prop_map(|(words, flags, texts)| Drawn {
             words,
@@ -84,7 +88,9 @@ impl<'a> Draw<'a> {
     }
 
     fn text(&mut self) -> &'a String {
-        self.texts.next().expect("28 texts cover the text fields")
+        self.texts
+            .next()
+            .expect("`TEXTS` texts cover the text fields")
     }
 }
 
@@ -216,31 +222,27 @@ impl<'a, T: TestValue<'a>> TestValue<'a> for Vec<T> {
     }
 }
 
-// `get` returns the value as an owned copy, and `cell` borrows that copy for a
-// moment. The bound lets `T` give a cell for any such borrow.
-impl<'a, T: InPlaceValue + for<'b> TestValue<'b>> TestValue<'a> for Nullable<T> {
+/// Draws a `Nullable` from a flag and a value. A missing value holds the drawn
+/// value as its filler, so a filler that leaks into a column fails the
+/// property.
+fn draw_nullable<'a, T>(d: &mut Draw<'a>, draw: impl FnOnce(&mut Draw<'a>) -> T) -> Nullable<T> {
+    // The value is drawn also for a missing one, as for an `Option`.
+    let present = d.flag();
+    let value = draw(d);
+    if present {
+        Nullable::some(value)
+    } else {
+        Nullable::none_with(value)
+    }
+}
+
+impl<'a, T: InPlaceValue + TestValue<'a>> TestValue<'a> for Nullable<T> {
     fn draw(d: &mut Draw<'a>) -> Self {
-        // The value is drawn also for a missing one, as for an `Option`.
-        let present = d.flag();
-        let value = T::draw(d);
-        if present {
-            Nullable::some(value)
-        } else {
-            Nullable::none()
-        }
+        draw_nullable(d, T::draw)
     }
 
     fn cell(&self) -> Cell<'_> {
-        // A number or a boolean borrows nothing, so its cell outlives the
-        // value that `get` returns.
-        self.get().map_or(Cell::Missing, |v| match v.cell() {
-            Cell::Int(i) => Cell::Int(i),
-            Cell::Float(f) => Cell::Float(f),
-            Cell::Bool(b) => Cell::Bool(b),
-            Cell::Missing | Cell::Text(_) | Cell::List(_) => {
-                unreachable!("a `Nullable` holds a number or a boolean")
-            }
-        })
+        self.as_ref().map_or(Cell::Missing, T::cell)
     }
 }
 
@@ -337,6 +339,123 @@ fn build_inner(d: &mut Draw<'_>) -> Inner {
     }
 }
 
+/// A struct under a `Nullable` struct of `TestRecord`, which the test draws
+/// and reads by path.
+trait TestStruct: Sized {
+    fn draw(d: &mut Draw<'_>) -> Self;
+    /// Returns the value of the field at `path` below the struct, such as
+    /// `n_pair.p_u32` of a `Shell`.
+    fn cell_at(&self, path: &str) -> Cell<'_>;
+}
+
+/// Returns the value of the field at `path` below `s`, which is missing where
+/// `s` is.
+fn cell_under<'r, S: TestStruct>(s: Option<&'r S>, path: &str) -> Cell<'r> {
+    s.map_or(Cell::Missing, |s| s.cell_at(path))
+}
+
+/// The innermost test struct, with a field of each shape that a struct under
+/// a `Nullable` reads differently: a plain number, a `Nullable` number, an
+/// `Option` number, a text and a list.
+pub(crate) struct Pair {
+    pub(crate) p_u32: u32,
+    pub(crate) n_u16: Nullable<u16>,
+    pub(crate) o_i64: Option<i64>,
+    pub(crate) p_string: String,
+    pub(crate) l_u8: Vec<u8>,
+}
+
+// SAFETY: `offset_of!` gives the offset of each field, the constructor of each
+// names the field's type, and Rust aligns every field of a struct for its type
+// in any layout.
+unsafe impl Fields for Pair {
+    const FIELDS: &'static [StructField] = &[
+        StructField::plain::<u32>("p_u32", offset_of!(Self, p_u32)),
+        StructField::nullable::<u16>("n_u16", offset_of!(Self, n_u16)),
+        StructField::option::<i64>("o_i64", offset_of!(Self, o_i64)),
+        StructField::plain::<String>("p_string", offset_of!(Self, p_string)),
+        StructField::list::<Vec<u8>>("l_u8", offset_of!(Self, l_u8)),
+    ];
+}
+
+impl TestStruct for Pair {
+    fn draw(d: &mut Draw<'_>) -> Self {
+        Self {
+            p_u32: TestValue::draw(d),
+            n_u16: TestValue::draw(d),
+            o_i64: TestValue::draw(d),
+            p_string: TestValue::draw(d),
+            l_u8: TestValue::draw(d),
+        }
+    }
+
+    fn cell_at(&self, path: &str) -> Cell<'_> {
+        match path {
+            "p_u32" => self.p_u32.cell(),
+            "n_u16" => self.n_u16.cell(),
+            "o_i64" => self.o_i64.cell(),
+            "p_string" => self.p_string.cell(),
+            "l_u8" => self.l_u8.cell(),
+            _ => panic!("`{path}` is no field of `Pair`"),
+        }
+    }
+}
+
+/// A plain struct inside `Shell`, which keeps the route of the struct around
+/// it.
+pub(crate) struct Pos {
+    pub(crate) p_u32: u32,
+}
+
+// SAFETY: `offset_of!` gives the offset of the field, of the type that its
+// constructor names.
+unsafe impl Fields for Pos {
+    const FIELDS: &'static [StructField] =
+        &[StructField::plain::<u32>("p_u32", offset_of!(Self, p_u32))];
+}
+
+/// The test struct that `TestRecord` holds as a `Nullable`, with a plain
+/// number, a plain struct and a `Pair` under a second `Nullable`.
+pub(crate) struct Shell {
+    pub(crate) p_u32: u32,
+    pub(crate) pos: Pos,
+    pub(crate) n_pair: Nullable<Pair>,
+}
+
+// SAFETY: `offset_of!` gives the offset of each field, the constructor of each
+// names the field's type, and `Pos` and `Pair` describe their own fields under
+// the same contract.
+unsafe impl Fields for Shell {
+    const FIELDS: &'static [StructField] = &[
+        StructField::plain::<u32>("p_u32", offset_of!(Self, p_u32)),
+        StructField::nested("pos", offset_of!(Self, pos), Pos::FIELDS),
+        StructField::nullable_nested::<Pair>("n_pair", offset_of!(Self, n_pair)),
+    ];
+}
+
+impl TestStruct for Shell {
+    fn draw(d: &mut Draw<'_>) -> Self {
+        Self {
+            p_u32: TestValue::draw(d),
+            pos: Pos {
+                p_u32: TestValue::draw(d),
+            },
+            n_pair: draw_nullable(d, Pair::draw),
+        }
+    }
+
+    fn cell_at(&self, path: &str) -> Cell<'_> {
+        if let Some(rest) = path.strip_prefix("n_pair.") {
+            return cell_under(self.n_pair.as_ref(), rest);
+        }
+        match path {
+            "p_u32" => self.p_u32.cell(),
+            "pos.p_u32" => self.pos.p_u32.cell(),
+            _ => panic!("`{path}` is no field of `Shell`"),
+        }
+    }
+}
+
 // Writes `TestRecord`, its `Fields` impl, the list of the paths of its value
 // fields, `build`, which builds a record from drawn values, and `value_of`,
 // which reads the field at a path of a record. Each line names a leaf type
@@ -361,6 +480,7 @@ macro_rules! test_record {
             pub(crate) inner: Inner,
             // Rules read this field as `customerId`.
             pub(crate) customer_id: u32,
+            pub(crate) n_shell: Nullable<Shell>,
             $(
                 pub(crate) $plain: $leaf,
                 pub(crate) $option: Option<$leaf>,
@@ -380,6 +500,7 @@ macro_rules! test_record {
                 StructField::plain::<u8>("tag", offset_of!(Self, tag)),
                 StructField::nested("inner", offset_of!(Self, inner), Inner::FIELDS),
                 StructField::plain::<u32>("customerId", offset_of!(Self, customer_id)),
+                StructField::nullable_nested::<Shell>("n_shell", offset_of!(Self, n_shell)),
                 $(
                     StructField::plain::<$leaf>(stringify!($plain), offset_of!(Self, $plain)),
                     StructField::option::<$leaf>(stringify!($option), offset_of!(Self, $option)),
@@ -410,6 +531,13 @@ macro_rules! test_record {
             "tag",
             "inner.deep.x",
             "customerId",
+            "n_shell.p_u32",
+            "n_shell.pos.p_u32",
+            "n_shell.n_pair.p_u32",
+            "n_shell.n_pair.n_u16",
+            "n_shell.n_pair.o_i64",
+            "n_shell.n_pair.p_string",
+            "n_shell.n_pair.l_u8",
             $(
                 stringify!($plain),
                 stringify!($option),
@@ -430,6 +558,7 @@ macro_rules! test_record {
                 tag: TestValue::draw(d),
                 inner: build_inner(d),
                 customer_id: TestValue::draw(d),
+                n_shell: draw_nullable(d, Shell::draw),
                 $(
                     $plain: TestValue::draw(d),
                     $option: TestValue::draw(d),
@@ -444,6 +573,9 @@ macro_rules! test_record {
 
         /// Returns the value of the field at `path` of `record`.
         fn value_of<'r>(record: &'r TestRecord<'_>, path: &str) -> Cell<'r> {
+            if let Some(rest) = path.strip_prefix("n_shell.") {
+                return cell_under(record.n_shell.as_ref(), rest);
+            }
             match path {
                 "tag" => record.tag.cell(),
                 "inner.deep.x" => record.inner.deep.x.cell(),
@@ -664,18 +796,23 @@ fn an_empty_slice_has_columns_of_no_rows() {
     });
 }
 
-/// A rule path that ends at a nested struct is refused, with the path from the
-/// root in the error.
+/// A rule path that ends at a nested struct, plain or `Nullable`, is refused,
+/// with the path from the root in the error.
 #[test]
 fn a_path_to_a_nested_struct_is_refused() {
-    let program = program(&["inner.deep is None"]);
-    let refused = FieldPlaces::<TestRecord<'_>>::find(program.fields()).err();
-    assert_eq!(
-        refused,
-        Some(StructValue {
-            path: path("inner.deep")
-        })
-    );
+    let cases = [
+        ("plain", "inner.deep"),
+        ("nullable", "n_shell"),
+        ("nullable_inside_nullable", "n_shell.n_pair"),
+    ];
+    for (name, struct_path) in cases {
+        let program = program(&[&format!("{struct_path} is None")]);
+        let refused = FieldPlaces::<TestRecord<'_>>::find(program.fields()).err();
+        let expected = StructValue {
+            path: path(struct_path),
+        };
+        assert_eq!(refused, Some(expected), "{name}");
+    }
 }
 
 /// A key the struct lacks, an index segment, an index below a list and a path
@@ -747,7 +884,7 @@ fn the_first_of_two_fields_with_one_key_wins() {
     let program = program(&["a is None"]);
     let found =
         FieldPlaces::<TwoKeysAlike>::find(program.fields()).expect("no rule reads a struct");
-    let offset = found.places()[0].map(|p| p.offset);
+    let offset = found.places()[0].as_ref().map(|p| p.offset);
     assert_eq!(offset, Some(0));
 }
 
