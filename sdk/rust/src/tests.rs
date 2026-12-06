@@ -1022,9 +1022,10 @@ fn find_checks_each_placed_field_against_its_container() {
             "nested_field_past_the_end",
             find_panics::<SixteenBytes>("n.x is None"),
         ),
-        // The field `a` lies at offset 8 of a struct of 8 bytes. The `Option`
-        // takes 16 bytes at offset 0, so `a`, which ends 16 bytes into the
-        // payload, ends inside the 32 bytes of the array.
+        // `find` holds `a` to the 8 bytes of its `EightBytes`, and `a` ends at
+        // byte 16 of it, so that check fails. The `Option` takes 16 bytes at
+        // offset 0, so `a` ends inside the 32 bytes of the array, and a check
+        // against the array would pass.
         (
             "option_field_past_its_struct",
             find_panics::<ThirtyTwoBytes>("o.a is None"),
