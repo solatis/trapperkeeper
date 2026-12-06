@@ -20,7 +20,7 @@ enum FieldColumn<'a> {
 /// Reads or copies the field at `place` of each record. A number or a
 /// boolean, plain or `Nullable`, is read in place. Rust fixes no layout for
 /// `String`, `&str` or `Option<T>`, so every text and every `Option` is
-/// written once per batch, and every list is copied once per batch.
+/// written once per batch. Every list is copied once per batch.
 ///
 /// # Safety
 ///
