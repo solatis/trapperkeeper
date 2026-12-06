@@ -91,12 +91,12 @@ impl<'a> StructBatch<'a> {
     pub(crate) fn with_columns<R>(&self, f: impl FnOnce(&[Option<Column<'_>>]) -> R) -> R {
         // A list column borrows its element column for as long as the list
         // column lives, so the function builds the element columns first, in
-        // a local that outlives the call of `f`.
+        // a local that outlives the call of `f`, and then passes the columns
+        // to `f`.
         //
         // 1. It builds the element column of each list field.
         // 2. It builds the column of each field, a list column over the
         //    element column of step 1 where the field is a list.
-        // 3. It passes the columns to `f`.
 
         // 1. build the element columns
         let elements = self
@@ -125,8 +125,6 @@ impl<'a> StructBatch<'a> {
                 })
             })
             .collect::<Vec<_>>();
-
-        // 3. pass the columns
         f(&columns)
     }
 }
