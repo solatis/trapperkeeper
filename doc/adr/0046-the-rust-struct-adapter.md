@@ -97,10 +97,7 @@ rules read under the `Option` each time it reads a slice of structs, and a
 field is missing where any struct between the record and the field is
 missing. For each such field, the adapter finds per record the address of the
 struct that holds the field, through every `Nullable` and `Option` struct
-above it. Fields under one `Option` struct do not share these addresses, so a
-rule set that reads k such fields finds them k times per record. Sharing them
-would need a cache of the addresses keyed by the path to the `Option` struct,
-and the adapter keeps no such cache (owner, 2026-12-06).
+above it (owner, 2026-12-06).
 
 A rule path through nested structs reaches a field by adding the offsets
 along the path. The adapter walks the rule set's field tree from its root
@@ -173,6 +170,10 @@ inside `Nullable`, because the adapter would read uninitialized memory under a
 missing struct. We rejected a written mask for every field under a `Nullable`
 struct, because it writes a byte per record where one flag column read in
 place serves (owner, 2026-12-06).
+
+We rejected sharing the addresses of the structs under one `Option` struct
+among the fields that the rules read there, because it needs a cache keyed by
+the path to the `Option` struct (owner, 2026-12-06).
 
 We rejected a public column builder (owner, 2026-12-05), and running the SDK's
 tests under Miri (owner, 2026-12-05).
