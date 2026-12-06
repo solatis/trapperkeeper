@@ -5,8 +5,9 @@
 //! name, and a struct nested two deep. The rule sets come from the engine's
 //! `parse` and `plan`.
 //!
-//! The property test compares each column with the values of the fields of
-//! its records, so a wrong offset shows at its field and its record.
+//! The property test `each_column_reads_the_values_of_its_records` compares
+//! each column with the values of the fields of its records, so a wrong offset
+//! shows at its field and its record.
 
 use std::collections::BTreeMap;
 use std::mem::{offset_of, size_of};
@@ -613,8 +614,8 @@ const BORROWED: [(&str, &str); 4] = [
 ];
 
 proptest! {
-    /// A slice field of each form reads the same column as the `Vec` field
-    /// that it borrows.
+    /// A slice field of each form reads, at each record, the value of the
+    /// `Vec` field that it borrows.
     #[test]
     fn slice_fields_read_as_the_vecs_they_borrow(drawn in vec(drawn(), 0..200)) {
         let records = drawn.iter().map(build).collect::<Vec<_>>();
@@ -680,9 +681,9 @@ fn a_path_to_a_nested_struct_is_refused() {
 /// A key the struct lacks, an index segment, an index below a list and a path
 /// past a leaf each get no place, and the field beside them keeps its place.
 /// A place is the offset and the type that `find` records for a field of the
-/// struct. A field without a place reads as missing, as a record without the field reads in a source
-/// whose schema varies. A nested struct read as a value is refused instead,
-/// because the engine has no column for a struct.
+/// struct. A field without a place reads as missing, as a record without the
+/// field reads in a source whose schema varies. A nested struct read as a
+/// value is refused instead, because the engine has no column for a struct.
 #[test]
 fn a_path_the_struct_lacks_has_no_place() {
     let cases = [
@@ -692,8 +693,8 @@ fn a_path_the_struct_lacks_has_no_place() {
             "inner[0] is None",
             vec![key("inner"), Segment::Index(0)],
         ),
-        // An index path reads as missing until language-neutral fixtures fix
-        // what it means (ADR-0046).
+        // An index path reads as missing, because no language-neutral fixture
+        // says yet what it means (ADR-0046).
         (
             "index_below_a_list",
             "l_u32[0] is None",
