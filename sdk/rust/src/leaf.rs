@@ -89,7 +89,8 @@ impl Words {
     ///
     /// # Panics
     ///
-    /// Panics when `len` values of `C` take more bytes than a `usize` counts.
+    /// Panics when `len` values of `C` take more than `isize::MAX` bytes, the
+    /// most that one allocation holds.
     fn write<C: Copy>(len: usize, values: impl Iterator<Item = C>) -> Self {
         const { assert!(align_of::<C>() <= align_of::<u64>()) };
         // The number of list elements in a batch is not bounded by memory, and
@@ -675,7 +676,7 @@ impl<E: MaybeLeaf> ListForm for Option<&[E]> {
 ///
 /// # Panics
 ///
-/// Panics when the lists hold more elements than a `usize` counts.
+/// Panics when the elements of the lists take more than `isize::MAX` bytes.
 ///
 /// # Safety
 ///
