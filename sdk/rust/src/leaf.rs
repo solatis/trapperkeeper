@@ -128,10 +128,10 @@ impl<'a> Rows<'_, 'a> {
 /// `at` is the address of a valid, aligned `Option<S>` that lives for as long
 /// as the caller reads the returned address.
 pub(crate) unsafe fn option_payload<S>(at: *const u8) -> Option<*const u8> {
-    // Rust fixes no offset of the `S` inside an `Option<S>`, so the address
-    // comes from the `Some` of each record.
     // SAFETY: the caller promises a valid, aligned `Option<S>` at `at`.
     let option = unsafe { &*at.cast::<Option<S>>() };
+    // Rust fixes no offset of the `S` inside an `Option<S>`, so the address
+    // comes from the `Some` of each record.
     option.as_ref().map(|s| std::ptr::from_ref(s).cast::<u8>())
 }
 
@@ -411,15 +411,15 @@ pub(crate) type CopyList = for<'r, 'a> unsafe fn(Rows<'r, 'a>, usize) -> CopiedL
 
 /// How the adapter reads one leaf type, plain or as an `Option`: its footprint
 /// in each shape, its reader in place where it has one, and its copiers.
-/// `LeafValue::LEAF` is the only way to get one.
+/// `LeafValue::LEAF` is the only way to get one. Each function is a generic
+/// reader of this module, compiled for the leaf type, so no match over the
+/// types runs per batch.
 #[derive(Debug, Clone, Copy)]
 pub struct Leaf {
     pub(crate) plain: Footprint,
     pub(crate) option: Footprint,
-    // Each function is a generic reader of this module, compiled for the leaf
-    // type, so no match over the types runs per batch. A number or a boolean
-    // is read in place, and a text has no reader in place, because Rust fixes
-    // no layout for it.
+    // A number or a boolean is read in place, and a text has no reader in
+    // place, because Rust fixes no layout for it.
     pub(crate) in_place: Option<ReadInPlace>,
     // A field under an `Option` struct is copied, so every leaf type has a
     // copier of its plain form. A text is read only through it.
@@ -573,9 +573,7 @@ unsafe fn read_number<'a, T, C: Number>(
     marking: Marking<'a>,
 ) -> Column<'a> {
     // `T` and `C` have one size and alignment. The caller's `C` is the engine
-    // number type of `T`, so every bit pattern of a `T` is a valid `C`: a
-    // number is read as itself, and `isize` and `usize` as the int of their
-    // width.
+    // number type of `T`, so every bit pattern of a `T` is a valid `C`.
     const { assert!(size_of::<T>() == size_of::<C>() && align_of::<T>() == align_of::<C>()) };
     // SAFETY: the caller's promise for `T` holds for `C`, as the note above
     // says.
@@ -1079,8 +1077,9 @@ impl InPlaceValue for bool {
 }
 
 // Rust fixes no layout for `String` or `&str`, so the adapter writes a piece
-// for each text once per batch. A text type has no `InPlaceValue`, so it
-// cannot be the value of a `Nullable`.
+// for each text once per batch. A text type has no `InPlaceValue`, and
+// `StructField::nullable` takes one, so no `Nullable` field of a text can be
+// described.
 impl sealed::Sealed for String {}
 
 impl LeafValue for String {
