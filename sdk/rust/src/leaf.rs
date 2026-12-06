@@ -101,9 +101,10 @@ impl Words {
         let mut buffer = vec![0u64; bytes.div_ceil(size_of::<u64>())];
         let out = buffer.as_mut_ptr().cast::<C>();
         let mut written = 0;
-        // The loop writes at most `len` values, whatever `values` holds. Where
-        // it holds fewer, the rest stay zero words, which are valid values of
-        // every number type and `false` as a boolean.
+        // The loop writes at most `len` values, so a longer `values` cannot
+        // write past the buffer. A shorter one is a bug of the caller, which
+        // the debug assertion below catches. In a release build the rest stay
+        // zero words, which are valid values of every number type.
         for (i, value) in values.take(len).enumerate() {
             // SAFETY: the buffer has room for `len` values of `C` and is
             // aligned for `C`, and `take` keeps `i` below `len`.
@@ -228,8 +229,9 @@ impl CopiedList<'_> {
     /// Panics when `elements` holds another number of rows than this list's
     /// elements.
     pub(crate) fn column<'b>(&'b self, elements: &'b Column<'b>) -> Column<'b> {
-        // An element column with fewer rows would let the engine slice past
-        // its end, and the check costs one comparison per batch.
+        // A column of another number of rows holds the elements of another
+        // list. With fewer rows the engine would slice past its end, and the
+        // check costs one comparison per batch.
         assert_eq!(
             self.offsets.last().copied(),
             u64::try_from(elements.rows()).ok(),
@@ -277,7 +279,8 @@ pub(crate) type ReadInPlace = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Colu
 pub(crate) type CopyField = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Copied<'a>;
 
 /// Copies a list field once per batch, at the given offset of each record. A
-/// caller makes the promise that `ReadInPlace` states.
+/// caller promises an aligned field of the list type that the function
+/// copies, such as `Option<Vec<u32>>`, at that offset of each record.
 pub(crate) type CopyList = for<'a> unsafe fn(RecordMemory<'a>, usize) -> CopiedList<'a>;
 
 /// How the adapter reads a plain field: in place, or written once per batch.
@@ -311,8 +314,9 @@ pub struct NullableLeaf {
     pub(crate) read: ReadInPlace,
 }
 
-/// How the adapter reads one list type, plain or as an `Option`: its
-/// footprint in each shape and the function that copies it in each.
+/// How the adapter reads one list type, plain such as `Vec<T>` or as an
+/// `Option` of the list such as `Option<Vec<T>>`: its footprint in each shape
+/// and the function that copies it in each.
 /// `ListValue::LIST` is the only way to get one.
 #[derive(Debug, Clone, Copy)]
 pub struct LeafList {
@@ -497,7 +501,8 @@ impl<T: LeafValue> MaybeLeaf for Option<T> {
 ///
 /// # Safety
 ///
-/// `C` has the size of `T`, and every bit pattern of a `T` is a valid `C`.
+/// Every bit pattern of a `T` is a valid `C`. The function itself checks that
+/// `C` has the size of `T`.
 unsafe fn write_words<'a, E, T, C>(
     len: usize,
     values: impl Iterator<Item = &'a E>,
@@ -531,7 +536,9 @@ where
 }
 
 /// Writes the first `len` numbers of type `T` as its engine number type `C`,
-/// with a byte mask where `E` can miss.
+/// with a byte mask where `E` can miss. The engine number type of `T` is the
+/// type that the engine reads it as: `T` itself, or the int of its width for
+/// `isize` and `usize`.
 ///
 /// # Safety
 ///
@@ -601,9 +608,10 @@ trait CopyLeaves: LeafValue + Sized {
     ) -> Copied<'a>;
 }
 
-/// Copies the field of type `E` at `offset` of each record once per batch,
-/// through the writer of its leaf type. `E` is a text, or the `Option` of any
-/// leaf type.
+/// Copies the field of type `E` at `offset` of each record into buffers that
+/// the batch owns, through the writer of its leaf type. Each slice of records
+/// that the crate reads copies the field once, whatever number of rules read
+/// it. `E` is a text, or the `Option` of any leaf type.
 ///
 /// `E` is `'static` so that the function fits `CopyField`. A `&str` field is
 /// copied as `&'static str`, which has the layout of a `&str` of any lifetime.
@@ -626,7 +634,7 @@ where
     E::Leaf::copy_leaves(records.len(), fields)
 }
 
-/// A list field type as the adapter reads it: `Vec<E>`, `&[E]`, or an
+/// A list field type as `copy_list` reads it: `Vec<E>`, `&[E]`, or an
 /// `Option` of either.
 trait ListForm {
     type Element: MaybeLeaf;
@@ -673,9 +681,12 @@ impl<E: MaybeLeaf> ListForm for Option<&[E]> {
     }
 }
 
-/// Returns the offsets of `lists` laid end to end, one per list and one more,
-/// each the number of elements before it, with the byte mask of the missing
-/// lists where they can be missing and the element count.
+/// Counts the elements of `lists` and returns one offset per list and one
+/// more. Offset `i` is the number of elements in the lists before list `i`, so
+/// list `i` holds the elements from offset `i` to offset `i + 1`. Also returns
+/// the byte mask of the missing lists, where they can be missing, and the
+/// element count. `len` is the number of lists and only reserves room, so a
+/// wrong `len` costs a reallocation and changes no result.
 ///
 /// # Panics
 ///
@@ -720,14 +731,16 @@ where
 {
     // The function reads each record's list twice: once for its length and
     // once for its elements. The engine then reads every list of the batch
-    // from one element column, so it builds the test of a literal once per
-    // chunk where a column per record would build it once per record.
+    // from one element column. A search such as `"vip" in tags` then prepares
+    // its comparison with `"vip"` once for each group of rows that its loop
+    // runs over, where a column per record would prepare it once per record.
     //
     // 1. It walks the records and writes one offset per record and the mask
     //    of the records without a list. It runs first, because it counts the
     //    elements, and the count sizes the buffers of the second pass.
     // 2. It walks the records again and writes the elements of every list end
-    //    to end through the writer of the leaf type.
+    //    to end through the writer of the leaf type. The second walk reads the
+    //    lists again, so that no list of slices is kept between the walks.
     let lists = move || {
         (0..records.len()).map(move |row| {
             // SAFETY: `row` is below the number of records, and the caller
