@@ -89,6 +89,14 @@ column in place as its byte mask. A field under two or more flags, such as a
 `Nullable` number in a `Nullable` struct, gets a byte mask that the batch
 writes as the OR of the flags (owner, 2026-12-06).
 
+A nested struct may also be missing as an `Option<S>` (owner, 2026-12-06).
+Rust fixes no offset of the `S` inside an `Option<S>`, so the adapter finds the
+`S` of each record through `Option::as_ref` and copies each field that the
+rules read under it once per batch. It copies only the fields that the rules
+read, and a field is missing where any struct on its way is missing. Each such
+field finds the addresses of its own rows, which costs a walk of its route per
+record and needs no cache shared between the fields (owner, 2026-12-06).
+
 A rule path through nested structs reaches a field by adding the offsets
 along the path. The adapter walks the rule set's field tree from its root
 beside the struct's list of fields, so a shared prefix such as `user` in
@@ -161,10 +169,6 @@ missing struct. We rejected a written mask for every field under a `Nullable`
 struct, because it writes a byte per record where one flag column read in
 place serves (owner, 2026-12-06).
 
-We rejected copying an `Option` of a nested struct in this decision, because
-the adapter would copy every field under it on every batch (owner,
-2026-12-05).
-
 We rejected a public column builder (owner, 2026-12-05), and running the SDK's
 tests under Miri (owner, 2026-12-05).
 
@@ -199,8 +203,12 @@ target (owner, 2026-12-05).
 
 A typo in a rule's path reads as null with no warning.
 
-A struct cannot yet describe a list of lists, a list of structs, an `Option`
-of a nested struct, an `i128` or a `char`.
+A struct cannot yet describe a list of lists, a list of structs, an `i128` or
+a `char`.
+
+Each field under an `Option` struct walks its route once per record, so a rule
+set that reads k fields under one `Option` struct walks the route k times per
+record.
 
 Every list field costs one copy of its elements per batch, also where a rule
 only tests the list with `is None`.

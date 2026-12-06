@@ -40,7 +40,103 @@ impl<'a> RecordMemory<'a> {
     pub(crate) fn len(&self) -> usize {
         self.len
     }
+
+    /// Returns the address of the record at `row`, which the caller reads only
+    /// where `row` is below the number of records.
+    pub(crate) fn record_at(&self, row: usize) -> *const u8 {
+        self.first.wrapping_byte_add(row * self.stride)
+    }
 }
+
+/// The address per record of the struct that holds a field under an `Option`
+/// struct, or `None` where a struct on the way is missing.
+pub(crate) struct GatheredBases<'a> {
+    bases: Vec<Option<*const u8>>,
+    // Ties the addresses to the borrow of the slice, as in `RecordMemory`.
+    borrow: PhantomData<&'a [u8]>,
+}
+
+impl GatheredBases<'_> {
+    /// Returns the gathered addresses `bases`, one per record.
+    ///
+    /// # Safety
+    ///
+    /// Each address points into a record of a slice that the borrow `'a`
+    /// keeps alive.
+    pub(crate) unsafe fn new(bases: Vec<Option<*const u8>>) -> Self {
+        Self {
+            bases,
+            borrow: PhantomData,
+        }
+    }
+}
+
+/// The rows that a copier reads: the records of a slice, or the address per
+/// record of a struct under an `Option` struct, which is missing where a
+/// struct on the way is missing.
+#[derive(Clone, Copy)]
+pub(crate) enum Rows<'r, 'a> {
+    Records(RecordMemory<'a>),
+    Gathered(&'r GatheredBases<'a>),
+}
+
+impl<'a> Rows<'_, 'a> {
+    /// Returns the number of rows.
+    fn len(&self) -> usize {
+        match self {
+            Self::Records(records) => records.len(),
+            Self::Gathered(gathered) => gathered.bases.len(),
+        }
+    }
+
+    /// Whether a row can be missing, so that a column needs a mask.
+    fn can_miss(&self) -> bool {
+        matches!(self, Self::Gathered(_))
+    }
+
+    /// Returns the field at `offset` of the row at `row`, or `None` where the
+    /// row is missing.
+    ///
+    /// # Safety
+    ///
+    /// `row` is below the number of rows, and each present row holds a `T` at
+    /// `offset`, aligned for `T`.
+    unsafe fn field<T: 'a>(&self, row: usize, offset: usize) -> Option<&'a T> {
+        match self {
+            Self::Records(records) => {
+                let record = records.record_at(row);
+                // SAFETY: the record at `row` lies inside the slice, the
+                // caller promises an aligned `T` at `offset` of it, and the
+                // slice's borrow keeps it alive for `'a`.
+                Some(unsafe { &*record.byte_add(offset).cast::<T>() })
+            }
+            Self::Gathered(gathered) => gathered.bases[row].map(|base| {
+                // SAFETY: a gathered address points into a record of the
+                // slice, whose borrow keeps it alive for `'a`, and the caller
+                // promises an aligned `T` at `offset` of it.
+                unsafe { &*base.byte_add(offset).cast::<T>() }
+            }),
+        }
+    }
+}
+
+/// Finds the `S` inside the `Option<S>` at `at`, or `None` for a `None`.
+///
+/// # Safety
+///
+/// `at` is the address of a valid, aligned `Option<S>` that lives for as long
+/// as the caller reads the returned address.
+pub(crate) unsafe fn option_payload<S>(at: *const u8) -> Option<*const u8> {
+    // Rust fixes no offset of the `S` inside an `Option<S>`, so the address
+    // comes from the `Some` of each record.
+    // SAFETY: the caller promises a valid, aligned `Option<S>` at `at`.
+    let option = unsafe { &*at.cast::<Option<S>>() };
+    option.as_ref().map(|s| std::ptr::from_ref(s).cast::<u8>())
+}
+
+/// Finds the struct inside an `Option` struct of one record, as
+/// `option_payload` does for one type.
+pub(crate) type FindPayload = unsafe fn(*const u8) -> Option<*const u8>;
 
 /// Returns the values of the field at `offset` in each record, a record's
 /// width apart.
@@ -59,24 +155,6 @@ pub(crate) unsafe fn stride_field<T: Copy>(
     // SAFETY: the caller promises an aligned `T` at `offset` of each record
     // and a width that is a positive multiple of the alignment of `T`.
     unsafe { Strided::from_raw(first, records.stride, records.len) }
-}
-
-/// Returns the field at `offset` of the record at `row`.
-///
-/// # Safety
-///
-/// `row` is below the number of records, and each record holds a `T` at
-/// `offset`, aligned for `T`.
-unsafe fn field_at<'a, T: 'a>(records: RecordMemory<'a>, row: usize, offset: usize) -> &'a T {
-    // SAFETY: the record at `row` lies inside the slice, the caller promises
-    // an aligned `T` at `offset` of it, and the slice's borrow keeps it alive
-    // for `'a`.
-    unsafe {
-        &*records
-            .first
-            .byte_add(row * records.stride + offset)
-            .cast::<T>()
-    }
 }
 
 /// Values of one number type written one after the other, in memory that is
@@ -309,15 +387,15 @@ impl Footprint {
 /// multiple of the field's alignment, and a marking that covers the records.
 pub(crate) type ReadInPlace = for<'a> unsafe fn(RecordMemory<'a>, usize, Marking<'a>) -> Column<'a>;
 
-/// Writes a text field or an `Option` field at the given offset of each
-/// record once per batch. A caller makes the promise that `ReadInPlace`
-/// states.
-pub(crate) type CopyField = for<'a> unsafe fn(RecordMemory<'a>, usize) -> Copied<'a>;
+/// Writes a field at the given offset of each row once per batch: a text, an
+/// `Option`, or any leaf under an `Option` struct. A caller promises an aligned
+/// field of the copier's type at that offset of each present row.
+pub(crate) type CopyField = for<'r, 'a> unsafe fn(Rows<'r, 'a>, usize) -> Copied<'a>;
 
-/// Copies a list field once per batch, at the given offset of each record. A
+/// Copies a list field once per batch, at the given offset of each row. A
 /// caller promises an aligned field of the list type that the function
-/// copies, such as `Option<Vec<u32>>`, at that offset of each record.
-pub(crate) type CopyList = for<'a> unsafe fn(RecordMemory<'a>, usize) -> CopiedList<'a>;
+/// copies, such as `Option<Vec<u32>>`, at that offset of each present row.
+pub(crate) type CopyList = for<'r, 'a> unsafe fn(Rows<'r, 'a>, usize) -> CopiedList<'a>;
 
 /// How the adapter reads one leaf type, plain or as an `Option`: its footprint
 /// in each shape, its reader in place where it has one, and its copiers.
@@ -331,7 +409,8 @@ pub struct Leaf {
     // is read in place, and a text has no reader in place, because Rust fixes
     // no layout for it.
     pub(crate) in_place: Option<ReadInPlace>,
-    // A text is read through this copier, because it has no reader in place.
+    // A field under an `Option` struct is copied, so every leaf type has a
+    // copier of its plain form. A text is read only through it.
     pub(crate) copy_plain: CopyField,
     // Rust fixes no layout for `Option<T>`, so an `Option` is copied also
     // where `T` is a number that a plain field reads in place.
@@ -541,8 +620,10 @@ impl<T: LeafValue> MaybeLeaf for Option<T> {
 }
 
 /// Writes the first `len` values of the in-place type `T` into words as `C`,
-/// and a byte mask that marks each missing value where `E` can miss. Returns
-/// the words and the mask, which the caller wraps as numbers or booleans.
+/// and a byte mask that marks each missing value where `E` can miss or
+/// `rows_can_miss` holds. A row of `values` is `None` where the row itself is
+/// missing. Returns the words and the mask, which the caller wraps as numbers
+/// or booleans.
 ///
 /// # Safety
 ///
@@ -550,7 +631,8 @@ impl<T: LeafValue> MaybeLeaf for Option<T> {
 /// `C` has the size of `T`.
 unsafe fn write_words<'a, E, T, C>(
     len: usize,
-    values: impl Iterator<Item = &'a E>,
+    rows_can_miss: bool,
+    values: impl Iterator<Item = Option<&'a E>>,
 ) -> (Words, Option<Vec<u8>>)
 where
     E: MaybeLeaf<Leaf = T> + 'a,
@@ -559,16 +641,16 @@ where
 {
     // `Words::write` checks the alignment of `C`.
     const { assert!(size_of::<T>() == size_of::<C>()) };
-    let mut mask = empty_mask(E::CAN_MISS, len);
+    let mut mask = empty_mask(E::CAN_MISS || rows_can_miss, len);
     // The closure pushes a mask byte for each value that `Words::write` takes,
     // so the mask and the words advance together.
     let words = Words::write(
         len,
         values.map(|v| {
-            let leaf = v.leaf();
+            let leaf = v.and_then(MaybeLeaf::leaf);
             push_missing(&mut mask, leaf.is_none());
-            // A missing value gets a zero that the mask hides, so the column
-            // has a value in every row.
+            // A missing value or row gets a zero that the mask hides, so the
+            // column has a value in every row.
             let value = leaf.copied().unwrap_or_default();
             // SAFETY: the caller promises that every bit pattern of a `T` is
             // a valid `C` of the same size. A number stays itself, `isize`
@@ -581,14 +663,18 @@ where
 }
 
 /// Writes the first `len` numbers of type `T` as its engine number type `C`,
-/// with a byte mask where `E` can miss. The engine number type of `T` is the
-/// type that the engine reads it as: `T` itself, or the int of its width for
-/// `isize` and `usize`.
+/// with a byte mask where `E` or a row can miss, as `write_words` does. The
+/// engine number type of `T` is the type that the engine reads it as: `T`
+/// itself, or the int of its width for `isize` and `usize`.
 ///
 /// # Safety
 ///
 /// `C` is the engine number type of `T`.
-unsafe fn write_numbers<'a, E, T, C>(len: usize, values: impl Iterator<Item = &'a E>) -> Copied<'a>
+unsafe fn write_numbers<'a, E, T, C>(
+    len: usize,
+    rows_can_miss: bool,
+    values: impl Iterator<Item = Option<&'a E>>,
+) -> Copied<'a>
 where
     E: MaybeLeaf<Leaf = T> + 'a,
     T: InPlaceValue,
@@ -596,7 +682,7 @@ where
 {
     // SAFETY: the engine number type of `T` has its size and takes every bit
     // pattern of it, as the caller promises.
-    let (words, mask) = unsafe { write_words::<E, T, C>(len, values) };
+    let (words, mask) = unsafe { write_words::<E, T, C>(len, rows_can_miss, values) };
     Copied {
         // The words and the reader `numbers_over_words::<C>` are paired here,
         // where the words were written as `C`, so the two cannot part.
@@ -605,14 +691,15 @@ where
     }
 }
 
-/// Writes the first `len` booleans as bytes, with a byte mask where `E` can
-/// miss.
+/// Writes the first `len` booleans as bytes, with a byte mask where `E` or a
+/// row can miss, as `write_words` does.
 fn write_booleans<'a, E: MaybeLeaf<Leaf = bool> + 'a>(
     len: usize,
-    values: impl Iterator<Item = &'a E>,
+    rows_can_miss: bool,
+    values: impl Iterator<Item = Option<&'a E>>,
 ) -> Copied<'a> {
     // SAFETY: a `bool` is one byte that holds 0 or 1, which is a valid `u8`.
-    let (words, mask) = unsafe { write_words::<E, bool, u8>(len, values) };
+    let (words, mask) = unsafe { write_words::<E, bool, u8>(len, rows_can_miss, values) };
     Copied {
         // The words become a boolean column of one byte per value, because
         // an int column of `u8` would bind as a number.
@@ -622,20 +709,25 @@ fn write_booleans<'a, E: MaybeLeaf<Leaf = bool> + 'a>(
 }
 
 /// Writes a piece for each of the `len` texts of `values` and leaves each
-/// text's bytes where they are, with a byte mask where `E` can miss. A piece
-/// is the engine's pair of the address and the length of one text.
-fn write_texts<'a, E>(len: usize, values: impl Iterator<Item = &'a E>) -> Copied<'a>
+/// text's bytes where they are, with a byte mask where `E` or a row can miss,
+/// as `write_words` does. A piece is the engine's pair of the address and the
+/// length of one text.
+fn write_texts<'a, E>(
+    len: usize,
+    rows_can_miss: bool,
+    values: impl Iterator<Item = Option<&'a E>>,
+) -> Copied<'a>
 where
     E: MaybeLeaf + 'a,
     E::Leaf: AsRef<str>,
 {
-    let mut mask = empty_mask(E::CAN_MISS, len);
+    let mut mask = empty_mask(E::CAN_MISS || rows_can_miss, len);
     let mut pieces = Vec::with_capacity(len);
     pieces.extend(values.map(|v| {
-        let text = v.leaf();
+        let text = v.and_then(MaybeLeaf::leaf);
         push_missing(&mut mask, text.is_none());
-        // The mask marks a missing text as no value, and the empty text only
-        // fills its row.
+        // The mask marks a missing text or row as no value, and the empty
+        // text only fills its row.
         Piece::new(text.map_or("", AsRef::as_ref))
     }));
     Copied {
@@ -647,36 +739,37 @@ where
 /// How one leaf type writes a sequence of its values into the buffers of a
 /// batch: numbers as their engine type, booleans as bytes, texts as pieces.
 trait CopyLeaves: LeafValue + Sized {
-    /// Writes `values`, which holds `len` values, with a byte mask where `E`
-    /// can miss.
+    /// Writes `values`, which holds `len` rows, with a byte mask where `E` or
+    /// a row can miss. A row is `None` where the row itself is missing.
     fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
         len: usize,
-        values: impl Iterator<Item = &'a E>,
+        rows_can_miss: bool,
+        values: impl Iterator<Item = Option<&'a E>>,
     ) -> Copied<'a>;
 }
 
-/// Copies the field of type `E` at `offset` of each record into buffers that
-/// the batch owns, through the writer of its leaf type. `E` is a text, or the
-/// `Option` of any leaf type.
+/// Copies the field of type `E` at `offset` of each row into buffers that the
+/// batch owns, through the writer of its leaf type. A missing row is a missing
+/// value.
 ///
 /// `E` is `'static` so that the function fits `CopyField`.
 ///
 /// # Safety
 ///
-/// Each record holds an `E` at `offset`, aligned for `E`.
-unsafe fn copy_field<E>(records: RecordMemory<'_>, offset: usize) -> Copied<'_>
+/// Each present row holds an `E` at `offset`, aligned for `E`.
+unsafe fn copy_field<'a, E>(rows: Rows<'_, 'a>, offset: usize) -> Copied<'a>
 where
     E: MaybeLeaf + 'static,
     E::Leaf: CopyLeaves,
 {
-    // Reads each record's field in row order, so row `i` of the column is
-    // record `i`.
-    let fields = (0..records.len()).map(|row| {
-        // SAFETY: `row` is below the number of records, and the caller
-        // promises an `E` at `offset`.
-        unsafe { field_at::<E>(records, row, offset) }
+    // Reads each row's field in row order, so row `i` of the column is row
+    // `i`.
+    let fields = (0..rows.len()).map(|row| {
+        // SAFETY: `row` is below the number of rows, and the caller promises
+        // an `E` at `offset` of each present row.
+        unsafe { rows.field::<E>(row, offset) }
     });
-    E::Leaf::copy_leaves(records.len(), fields)
+    E::Leaf::copy_leaves(rows.len(), rows.can_miss(), fields)
 }
 
 /// A list field type as `copy_list` reads it: `Vec<E>`, `&[E]`, or an
@@ -757,8 +850,9 @@ fn offsets_of<'a, E: 'a>(
     (offsets, mask, count)
 }
 
-/// Copies the list field of type `L` at `offset` of each record once per
-/// batch: the elements of all lists end to end, and one offset per record.
+/// Copies the list field of type `L` at `offset` of each row once per batch:
+/// the elements of all lists end to end, and one offset per row. A missing
+/// row holds no list.
 ///
 /// `L` is `'static` so that the function fits `CopyList`, as at `copy_field`.
 ///
@@ -768,8 +862,8 @@ fn offsets_of<'a, E: 'a>(
 ///
 /// # Safety
 ///
-/// Each record holds an `L` at `offset`, aligned for `L`.
-unsafe fn copy_list<L>(records: RecordMemory<'_>, offset: usize) -> CopiedList<'_>
+/// Each present row holds an `L` at `offset`, aligned for `L`.
+unsafe fn copy_list<'a, L>(rows: Rows<'_, 'a>, offset: usize) -> CopiedList<'a>
 where
     L: ListForm + 'static,
     <L::Element as MaybeLeaf>::Leaf: CopyLeaves,
@@ -781,28 +875,32 @@ where
     // its comparison with `"vip"` once per chunk, where a column per record
     // would prepare it once per record.
     //
-    // 1. It walks the records and writes one offset per record and the mask
-    //    of the records without a list. It runs first, because it counts the
-    //    elements, and the count sizes the buffers of the second pass.
-    // 2. It walks the records again and writes the elements of every list end
-    //    to end through the writer of the leaf type. The second walk reads the
+    // 1. It walks the rows and writes one offset per row and the mask of the
+    //    rows without a list. It runs first, because it counts the elements,
+    //    and the count sizes the buffers of the second pass.
+    // 2. It walks the rows again and writes the elements of every list end to
+    //    end through the writer of the leaf type. The second walk reads the
     //    lists again, so that no list of slices is kept between the walks.
     let lists = move || {
-        (0..records.len()).map(move |row| {
-            // SAFETY: `row` is below the number of records, and the caller
-            // promises an `L` at `offset`.
-            unsafe { field_at::<L>(records, row, offset) }.record_elements()
+        (0..rows.len()).map(move |row| {
+            // SAFETY: `row` is below the number of rows, and the caller
+            // promises an `L` at `offset` of each present row.
+            let list = unsafe { rows.field::<L>(row, offset) };
+            // A missing row holds no list, as a `None` list does.
+            list.and_then(ListForm::record_elements)
         })
     };
 
     // 1. write the offsets and the mask
-    let (offsets, mask, count) = offsets_of(L::CAN_MISS, records.len(), lists());
+    let can_miss = L::CAN_MISS || rows.can_miss();
+    let (offsets, mask, count) = offsets_of(can_miss, rows.len(), lists());
 
     // 2. write the elements end to end
-    // A record without a list adds no element, so its two offsets are equal.
-    let elements = lists().flat_map(Option::unwrap_or_default);
+    // A row without a list adds no element, so its two offsets are equal.
+    // Every element is present as a row, and only its own value can miss.
+    let elements = lists().flat_map(Option::unwrap_or_default).map(Some);
     CopiedList {
-        all_elements: <L::Element as MaybeLeaf>::Leaf::copy_leaves(count, elements),
+        all_elements: <L::Element as MaybeLeaf>::Leaf::copy_leaves(count, false, elements),
         offsets,
         mask,
     }
@@ -881,10 +979,11 @@ macro_rules! in_place_number {
         impl CopyLeaves for $t {
             fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
                 len: usize,
-                values: impl Iterator<Item = &'a E>,
+                rows_can_miss: bool,
+                values: impl Iterator<Item = Option<&'a E>>,
             ) -> Copied<'a> {
                 // SAFETY: `$c` is the engine number type of `$t`.
-                unsafe { write_numbers::<E, $t, $c>(len, values) }
+                unsafe { write_numbers::<E, $t, $c>(len, rows_can_miss, values) }
             }
         }
 
@@ -944,9 +1043,10 @@ impl LeafValue for bool {
 impl CopyLeaves for bool {
     fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
         len: usize,
-        values: impl Iterator<Item = &'a E>,
+        rows_can_miss: bool,
+        values: impl Iterator<Item = Option<&'a E>>,
     ) -> Copied<'a> {
-        write_booleans(len, values)
+        write_booleans(len, rows_can_miss, values)
     }
 }
 
@@ -977,9 +1077,10 @@ impl LeafValue for String {
 impl CopyLeaves for String {
     fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
         len: usize,
-        values: impl Iterator<Item = &'a E>,
+        rows_can_miss: bool,
+        values: impl Iterator<Item = Option<&'a E>>,
     ) -> Copied<'a> {
-        write_texts(len, values)
+        write_texts(len, rows_can_miss, values)
     }
 }
 
@@ -1003,9 +1104,10 @@ impl LeafValue for &str {
 impl CopyLeaves for &str {
     fn copy_leaves<'a, E: MaybeLeaf<Leaf = Self> + 'a>(
         len: usize,
-        values: impl Iterator<Item = &'a E>,
+        rows_can_miss: bool,
+        values: impl Iterator<Item = Option<&'a E>>,
     ) -> Copied<'a> {
-        write_texts(len, values)
+        write_texts(len, rows_can_miss, values)
     }
 }
 

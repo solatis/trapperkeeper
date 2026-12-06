@@ -2,7 +2,8 @@
 //! description of one field.
 
 use crate::leaf::{
-    Footprint, InPlaceValue, Leaf, LeafList, LeafValue, ListValue, NullableLayout, NullableLeaf,
+    FindPayload, Footprint, InPlaceValue, Leaf, LeafList, LeafValue, ListValue, NullableLayout,
+    NullableLeaf, option_payload,
 };
 
 /// How a field holds what a rule reads as one value: a leaf value plain, as an
@@ -39,13 +40,24 @@ pub(crate) struct NullableNested {
     pub(crate) layout: NullableLayout,
 }
 
-/// A nested struct and how its field holds it: plainly or as a `Nullable`.
-/// Each struct is described by its own list of fields, whose offsets count
-/// from the start of that struct.
+/// A field of type `Option<S>`: the fields of `S`, the footprints of
+/// `Option<S>` and of `S`, and the function that finds the `S` of a record.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OptionNested {
+    pub(crate) fields: &'static [StructField],
+    pub(crate) footprint: Footprint,
+    pub(crate) inner: Footprint,
+    pub(crate) find_payload: FindPayload,
+}
+
+/// A nested struct and how its field holds it: plainly, as a `Nullable`, or
+/// as an `Option`. Each struct is described by its own list of fields, whose
+/// offsets count from the start of that struct.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Nested {
     Plain(&'static [StructField]),
     Nullable(NullableNested),
+    Option(OptionNested),
 }
 
 /// What a struct field holds: a value that a rule reads whole, such as a leaf
@@ -147,6 +159,23 @@ impl StructField {
             })),
         }
     }
+
+    /// Returns a field of type `Option<S>` for a struct `S`. Rust fixes no
+    /// layout for `Option<S>`, so the crate copies each field that the rules
+    /// read under it each time it reads a slice of structs.
+    #[must_use]
+    pub const fn option_nested<S: Fields>(key: &'static str, offset: usize) -> Self {
+        Self {
+            key,
+            offset,
+            kind: FieldKind::Struct(Nested::Option(OptionNested {
+                fields: S::FIELDS,
+                footprint: Footprint::of::<Option<S>>(),
+                inner: Footprint::of::<S>(),
+                find_payload: option_payload::<S>,
+            })),
+        }
+    }
 }
 
 /// A struct type that lists the fields that rules may read. The adapter reads
@@ -157,9 +186,9 @@ impl StructField {
 /// For each `StructField` of `FIELDS`, `offset` is the offset in `Self` of a
 /// field of the type that the constructor names: `T` for `plain::<T>`,
 /// `Option<T>` for `option::<T>`, `Nullable<T>` for `nullable::<T>`, `L` for
-/// `list::<L>`, `Option<L>` for `option_list::<L>` and `Nullable<S>` for
-/// `nullable_nested::<S>`, where `S` describes its fields under the same
-/// contract. For `nested`, the field is a struct, and the list given to
+/// `list::<L>`, `Option<L>` for `option_list::<L>`, `Nullable<S>` for
+/// `nullable_nested::<S>` and `Option<S>` for `option_nested::<S>`, where `S`
+/// describes its fields under the same contract. For `nested`, the field is a struct, and the list given to
 /// `nested` describes its fields under the same contract, with offsets from
 /// the start of the nested struct. Every listed field is aligned for its type, so a
 /// `#[repr(packed)]` struct can implement the trait only when each field it

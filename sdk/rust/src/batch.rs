@@ -1,13 +1,15 @@
 //! The engine's columns over a slice of structs, a batch. The adapter reads
 //! numbers and booleans in place, also under a `Nullable` struct. For texts,
-//! `Option` values and lists it writes buffers that the batch owns, once per
-//! batch.
+//! `Option` values, lists and fields under an `Option` struct it writes
+//! buffers that the batch owns, once per batch.
 
 use trapperkeeper_engine::column::{Column, Marking, Strided};
 
 use crate::fields::{Fields, Value};
 use crate::layout::{FieldPlaces, Hop, Place};
-use crate::leaf::{Copied, CopiedList, Leaf, ReadInPlace, RecordMemory, stride_field};
+use crate::leaf::{
+    Copied, CopiedList, GatheredBases, Leaf, ReadInPlace, RecordMemory, Rows, stride_field,
+};
 
 /// The column of one field of a batch: read in place from the slice, built
 /// from what the batch wrote, or a list over the elements that the batch
@@ -46,40 +48,141 @@ unsafe fn combine_flags(records: RecordMemory<'_>, flags: &[usize]) -> Vec<u8> {
     mask
 }
 
+/// Finds, per record, the address of the struct that `route` leads to, or
+/// `None` where a `Nullable` on the way has its flag set or an `Option`
+/// struct is `None`.
+///
+/// # Safety
+///
+/// Each record holds the structs that `route` describes, at their offsets.
+unsafe fn gather<'a>(records: RecordMemory<'a>, route: &[Hop]) -> GatheredBases<'a> {
+    let bases = (0..records.len())
+        .map(|row| {
+            route
+                .iter()
+                .try_fold(records.record_at(row), |base, hop| match *hop {
+                    Hop::Flag(at) => {
+                        // SAFETY: the caller promises a flag byte at `at` of
+                        // the base, which lies inside the record.
+                        let flag = unsafe { *base.byte_add(at) };
+                        // A flag that is not zero means the struct is missing.
+                        // The struct lies at a fixed offset, so the base stays.
+                        (flag == 0).then_some(base)
+                    }
+                    // The `S` of a `Some` becomes the base of the hops after
+                    // it.
+                    Hop::Option {
+                        offset,
+                        find_payload,
+                    } => {
+                        // SAFETY: the caller promises an `Option` struct at
+                        // `offset` of the base, which lies inside the record.
+                        unsafe { find_payload(base.byte_add(offset)) }
+                    }
+                })
+        })
+        .collect();
+    // SAFETY: each address points into a record of the slice, whose borrow
+    // `'a` keeps it alive.
+    unsafe { GatheredBases::new(bases) }
+}
+
+/// Copies the field of type `value` at `offset` of each row and marks missing
+/// each row where `missing`, one byte per row, holds a byte that is not zero.
+///
+/// # Safety
+///
+/// Each present row holds the field that `value` describes at `offset`,
+/// aligned for its type.
+unsafe fn copy_value<'a>(
+    rows: Rows<'_, 'a>,
+    offset: usize,
+    value: Value,
+    missing: Option<Vec<u8>>,
+) -> FieldColumn<'a> {
+    match value {
+        Value::Plain(leaf) => {
+            // SAFETY: the caller promises the field.
+            let copied = unsafe { (leaf.copy_plain)(rows, offset) };
+            FieldColumn::Copied(copied.with_missing(missing))
+        }
+        Value::Option(leaf) => {
+            // SAFETY: the caller promises the field.
+            let copied = unsafe { (leaf.copy_option)(rows, offset) };
+            FieldColumn::Copied(copied.with_missing(missing))
+        }
+        Value::List(list) => {
+            // SAFETY: the caller promises the field.
+            let copied = unsafe { (list.copy)(rows, offset) };
+            FieldColumn::List(copied.with_missing(missing))
+        }
+        Value::OptionList(list) => {
+            // SAFETY: the caller promises the field.
+            let copied = unsafe { (list.copy_option)(rows, offset) };
+            FieldColumn::List(copied.with_missing(missing))
+        }
+        // The walk places a `Nullable` leaf as its plain value under a flag
+        // hop, so no place holds this case.
+        Value::Nullable(_) => unreachable!("the walk splits every `Nullable` leaf"),
+    }
+}
+
 /// Reads or copies the field at `place` of each record. A number or a
-/// boolean, plain or `Nullable`, is read in place. Rust fixes no layout for
-/// `String`, `&str` or `Option<T>`, so every text and every `Option` is
-/// written once per batch. Every list is copied once per batch.
+/// boolean, plain or `Nullable`, is read in place where no `Option` struct
+/// lies on its route. Rust fixes no layout for `String`, `&str` or
+/// `Option<T>`, so every text, every `Option` and every field under an
+/// `Option` struct is written once per batch. Every list is copied once per
+/// batch.
 ///
 /// # Safety
 ///
 /// Each record holds the field that `place` describes, aligned for its type,
-/// and each flag of its route. The width of a record is a multiple of the
-/// field's alignment.
+/// and each struct and flag of its route. The width of a record is a multiple
+/// of the field's alignment.
 unsafe fn read_field<'a>(records: RecordMemory<'a>, place: &Place) -> FieldColumn<'a> {
     // The function reads the field in place where it can and copies it
-    // otherwise. It marks a row missing where the flag of any `Nullable` on
-    // the route is set.
+    // otherwise. It marks a row missing where any struct on the route is
+    // missing.
     //
-    // 1. It collects the flags of the route, which all count from the record.
-    // 2. It reads a number or a boolean in place with the marking of its
+    // 1. Where an `Option` struct lies on the route, it finds the address of
+    //    the field's struct per record and copies the field from those rows.
+    //    Rust fixes no offset of a struct inside an `Option`, so no field
+    //    under one can be read in place.
+    // 2. Otherwise it collects the flags of the route, which all count from
+    //    the record.
+    // 3. It reads a number or a boolean in place with the marking of its
     //    flags. No flag gives no marking, and one flag gives that flag column
     //    in place as the byte mask. Two or more give a mask that the batch
     //    writes, so a field under one `Nullable` writes no byte per record.
-    // 3. It copies a text, an `Option` or a list, and marks missing each row
+    // 4. It copies a text, an `Option` or a list, and marks missing each row
     //    where a flag of the route is set.
     let at = place.offset;
 
-    // 1. collect the flags of the route
+    // 1. copy from gathered rows
+    if place
+        .route
+        .iter()
+        .any(|hop| matches!(hop, Hop::Option { .. }))
+    {
+        // SAFETY: the caller promises each struct and flag of the route.
+        let bases = unsafe { gather(records, &place.route) };
+        // SAFETY: each present row is the struct that holds the field, as the
+        // caller promises.
+        return unsafe { copy_value(Rows::Gathered(&bases), at, place.value, None) };
+    }
+
+    // 2. collect the flags of the route
     let flags = place
         .route
         .iter()
         .map(|hop| match hop {
             Hop::Flag(flag) => *flag,
+            // Step 1 returned for every route with an `Option` struct.
+            Hop::Option { .. } => unreachable!("the route holds no `Option` struct"),
         })
         .collect::<Vec<_>>();
 
-    // 2. read a number or a boolean in place
+    // 3. read a number or a boolean in place
     if let Value::Plain(Leaf {
         in_place: Some(read),
         ..
@@ -107,34 +210,11 @@ unsafe fn read_field<'a>(records: RecordMemory<'a>, place: &Place) -> FieldColum
         };
     }
 
-    // 3. copy a text, an `Option` or a list
+    // 4. copy a text, an `Option` or a list
     // SAFETY: the caller promises each flag of the route.
     let missing = (!flags.is_empty()).then(|| unsafe { combine_flags(records, &flags) });
-    match place.value {
-        Value::Plain(leaf) => {
-            // SAFETY: the caller promises the field.
-            let copied = unsafe { (leaf.copy_plain)(records, at) };
-            FieldColumn::Copied(copied.with_missing(missing))
-        }
-        Value::Option(leaf) => {
-            // SAFETY: the caller promises the field.
-            let copied = unsafe { (leaf.copy_option)(records, at) };
-            FieldColumn::Copied(copied.with_missing(missing))
-        }
-        Value::List(list) => {
-            // SAFETY: the caller promises the field.
-            let copied = unsafe { (list.copy)(records, at) };
-            FieldColumn::List(copied.with_missing(missing))
-        }
-        Value::OptionList(list) => {
-            // SAFETY: the caller promises the field.
-            let copied = unsafe { (list.copy_option)(records, at) };
-            FieldColumn::List(copied.with_missing(missing))
-        }
-        // The walk places a `Nullable` leaf as its plain value under a flag
-        // hop, so no place holds this case.
-        Value::Nullable(_) => unreachable!("the walk splits every `Nullable` leaf"),
-    }
+    // SAFETY: the caller promises the field.
+    unsafe { copy_value(Rows::Records(records), at, place.value, missing) }
 }
 
 /// The columns of the fields that a rule set reads, over one slice of

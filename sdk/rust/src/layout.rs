@@ -8,20 +8,28 @@ use trapperkeeper_engine::Segment;
 use trapperkeeper_engine::plan::{FieldNode, FieldTree};
 
 use crate::fields::{FieldKind, Fields, Nested, StructField, Value};
-use crate::leaf::Footprint;
+use crate::leaf::{FindPayload, Footprint};
 
-/// One step from a record toward the struct that holds a field.
+/// One step from a record toward the struct that holds a field. The base of a
+/// hop is the record, or the struct under the last `Option` hop before it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Hop {
-    /// The flag of a `Nullable`, at this offset from the start of the record.
-    /// A byte that is not zero means that the `Nullable` and every field
-    /// under it are missing.
+    /// The flag of a `Nullable`, at this offset from the base. A byte that is
+    /// not zero means that the `Nullable` and every field under it are
+    /// missing. The `Nullable` lies at a fixed offset, so the base stays.
     Flag(usize),
+    /// An `Option` struct at this offset from the base. Its `S`, which
+    /// `find_payload` finds per record, becomes the base of the hops and the
+    /// field after it.
+    Option {
+        offset: usize,
+        find_payload: FindPayload,
+    },
 }
 
 /// Where a field that the rules read lies in a struct, and how `StructBatch`
 /// reads it: the route of hops from the record to the field, the field's
-/// offset in the record, and its type.
+/// offset from the base of the last hop, and its type.
 #[derive(Debug, Clone)]
 pub(crate) struct Place {
     pub(crate) route: Vec<Hop>,
@@ -65,7 +73,8 @@ impl std::error::Error for StructValue {}
 
 /// Asserts in a debug build that a field of footprint `field` at `offset` lies
 /// inside a container of footprint `container` and is aligned for its type.
-/// The container is the outer struct.
+/// The container is the outer struct, or the struct under the last `Option`
+/// struct of the route.
 fn debug_assert_fits(offset: usize, field: Footprint, container: Footprint) {
     // The field's last byte must lie inside its container, or the read of the
     // last record runs past the slice.
@@ -168,6 +177,18 @@ fn place_children(
                         let route = [route, &[Hop::Flag(offset + n.layout.flag_offset)]].concat();
                         let inner = offset + n.layout.value_offset;
                         place_children(child, n.fields, inner, container, &route, &path, places)?;
+                    }
+                    // The route gains the `Option` struct, and the fields of
+                    // its `S` count from 0, because `S` becomes the base and
+                    // the container.
+                    Nested::Option(o) => {
+                        debug_assert_fits(offset, o.footprint, container);
+                        let hop = Hop::Option {
+                            offset,
+                            find_payload: o.find_payload,
+                        };
+                        let route = [route, &[hop]].concat();
+                        place_children(child, o.fields, 0, o.inner, &route, &path, places)?;
                     }
                 }
             }
