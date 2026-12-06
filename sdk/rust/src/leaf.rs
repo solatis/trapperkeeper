@@ -95,6 +95,8 @@ impl Words {
         const { assert!(align_of::<C>() <= align_of::<u64>()) };
         // The number of list elements in a batch is not bounded by memory, and
         // a wrapped size would allocate too few words for the writes below.
+        // The multiply catches a size past `usize::MAX`, and `vec!` panics on
+        // a size past `isize::MAX`.
         let bytes = len
             .checked_mul(size_of::<C>())
             .expect("the values of a batch take at most `usize::MAX` bytes");
@@ -230,8 +232,9 @@ impl CopiedList<'_> {
     /// elements.
     pub(crate) fn column<'b>(&'b self, elements: &'b Column<'b>) -> Column<'b> {
         // A column of another number of rows holds the elements of another
-        // list. With fewer rows the engine would slice past its end, and the
-        // check costs one comparison per batch.
+        // list. With more rows each record would read elements that are not
+        // its own, and with fewer rows the engine would slice past the
+        // column's end. The check costs one comparison per batch.
         assert_eq!(
             self.offsets.last().copied(),
             u64::try_from(elements.rows()).ok(),
@@ -609,9 +612,8 @@ trait CopyLeaves: LeafValue + Sized {
 }
 
 /// Copies the field of type `E` at `offset` of each record into buffers that
-/// the batch owns, through the writer of its leaf type. Each slice of records
-/// that the crate reads copies the field once, whatever number of rules read
-/// it. `E` is a text, or the `Option` of any leaf type.
+/// the batch owns, through the writer of its leaf type. `E` is a text, or the
+/// `Option` of any leaf type.
 ///
 /// `E` is `'static` so that the function fits `CopyField`. A `&str` field is
 /// copied as `&'static str`, which has the layout of a `&str` of any lifetime.
@@ -731,9 +733,10 @@ where
 {
     // The function reads each record's list twice: once for its length and
     // once for its elements. The engine then reads every list of the batch
-    // from one element column. A search such as `"vip" in tags` then prepares
-    // its comparison with `"vip"` once for each group of rows that its loop
-    // runs over, where a column per record would prepare it once per record.
+    // from one element column. The engine evaluates a batch in chunks of
+    // `CHUNK_ROWS` rows, and a search such as `"vip" in tags` then prepares
+    // its comparison with `"vip"` once per chunk, where a column per record
+    // would prepare it once per record.
     //
     // 1. It walks the records and writes one offset per record and the mask
     //    of the records without a list. It runs first, because it counts the
