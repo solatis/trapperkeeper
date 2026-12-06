@@ -959,10 +959,40 @@ unsafe impl Fields for ThirtyTwoBytes {
     const FIELDS: &'static [StructField] = &[StructField::option_nested::<EightBytes>("o", 0)];
 }
 
+/// An array of 8 bytes that lists one byte at offset 0, which fits.
+type EightSmallBytes = [u8; 8];
+
+// SAFETY: the impl lists a `u8` at offset 0 of the 8 bytes.
+unsafe impl Fields for EightSmallBytes {
+    const FIELDS: &'static [StructField] = &[StructField::plain::<u8>("b", 0)];
+}
+
+/// An array of 4 bytes, which stands in for a struct.
+type FourBytes = [u8; 4];
+
+// SAFETY: none. A `Nullable<EightSmallBytes>` takes 9 bytes, so at offset 0
+// it runs past the 4 bytes, while its field `b` lies at byte 1 and fits.
+// `find` reads no memory.
+unsafe impl Fields for FourBytes {
+    const FIELDS: &'static [StructField] =
+        &[StructField::nullable_nested::<EightSmallBytes>("n", 0)];
+}
+
+/// An array of 5 bytes, which stands in for a struct.
+type FiveBytes = [u8; 5];
+
+// SAFETY: none. An `Option<EightSmallBytes>` takes 9 bytes, so at offset 0 it
+// runs past the 5 bytes, while its field `b` fits its own 8 bytes. `find`
+// reads no memory.
+unsafe impl Fields for FiveBytes {
+    const FIELDS: &'static [StructField] = &[StructField::option_nested::<EightSmallBytes>("o", 0)];
+}
+
 /// Returns whether `find` panics on the fields of `S` that the rule `text`
-/// reads. `find` holds each placed field against its container. Each impl
-/// that the tests pass here lists one field on the way to the field that the
-/// rule reads, so only that check can make `find` panic.
+/// reads. `find` holds each placed field, and each `Nullable` or `Option`
+/// struct on its way, against its container. Each impl that the tests pass
+/// here lists one field on the way to the field that the rule reads, so only
+/// that check can make `find` panic.
 #[cfg(debug_assertions)]
 fn find_panics<S: Fields>(text: &str) -> bool {
     let program = program(&[text]);
@@ -995,6 +1025,16 @@ fn find_checks_each_placed_field_against_its_container() {
         (
             "option_field_past_its_struct",
             find_panics::<ThirtyTwoBytes>("o.a is None"),
+        ),
+        // The field under each wrapper fits, so only the check of the
+        // wrapper itself fails.
+        (
+            "nullable_struct_past_the_end",
+            find_panics::<FourBytes>("n.b is None"),
+        ),
+        (
+            "option_struct_past_the_end",
+            find_panics::<FiveBytes>("o.b is None"),
         ),
     ];
     for (name, panicked) in cases {
