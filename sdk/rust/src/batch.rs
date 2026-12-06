@@ -200,14 +200,18 @@ mod tests {
                 // list, and a key that starts with `n` is a `Nullable`.
                 let can_miss = key.starts_with('o') || key.starts_with('n');
                 assert_eq!(has_mask(column), can_miss, "{key}");
-                if let Kind::List(List::Offsets(AnyOffsets::U64(lists)), _) = column.kind() {
-                    // The lists `le_` and `ole_` hold `Option` elements.
-                    let elements_can_miss = key.starts_with("le_") || key.starts_with("ole_");
-                    assert_eq!(
-                        has_mask(lists.storage()),
-                        elements_can_miss,
-                        "elements of {key}"
-                    );
+                match column.kind() {
+                    Kind::List(List::Offsets(AnyOffsets::U64(lists)), _) => {
+                        // The lists `le_` and `ole_` hold `Option` elements.
+                        let elements_can_miss = key.starts_with("le_") || key.starts_with("ole_");
+                        assert_eq!(
+                            has_mask(lists.storage()),
+                            elements_can_miss,
+                            "elements of {key}"
+                        );
+                    }
+                    Kind::List(..) => panic!("the list `{key}` has no `u64` offsets"),
+                    _ => {}
                 }
             }
         });
