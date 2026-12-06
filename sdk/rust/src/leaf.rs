@@ -673,6 +673,34 @@ impl<E: MaybeLeaf> ListForm for Option<&[E]> {
     }
 }
 
+/// Returns the offsets of `lists` laid end to end, one per list and one more,
+/// each the number of elements before it, with the byte mask of the missing
+/// lists where they can be missing and the element count.
+///
+/// # Panics
+///
+/// Panics when the lists hold more elements than a `usize` counts.
+fn offsets_of<'a, E: 'a>(
+    can_miss: bool,
+    len: usize,
+    lists: impl Iterator<Item = Option<&'a [E]>>,
+) -> (Vec<u64>, Option<Vec<u8>>, usize) {
+    let mut offsets = Vec::with_capacity(len + 1);
+    offsets.push(0);
+    let mut mask = empty_mask(can_miss, len);
+    let mut count = 0usize;
+    for list in lists {
+        push_missing(&mut mask, list.is_none());
+        // Records can borrow one slice many times, so the count is not
+        // bounded by memory and can pass a `usize`.
+        count = count
+            .checked_add(list.map_or(0, <[_]>::len))
+            .expect("the lists of a batch hold at most `usize::MAX` elements");
+        offsets.push(u64::try_from(count).expect("a `u64` holds every `usize`"));
+    }
+    (offsets, mask, count)
+}
+
 /// Copies the list field of type `L` at `offset` of each record once per
 /// batch: the elements of all lists end to end, and one offset per record.
 ///
@@ -695,12 +723,9 @@ where
     // from one element column, so it builds the test of a literal once per
     // chunk where a column per record would build it once per record.
     //
-    // 1. It walks the records and writes one offset per record, the sum of
-    //    the lengths before it, and the mask of the records without a list.
-    //    The last offset is the element count, which sizes the buffers of the
-    //    second pass. It sums the lengths as a `usize` with checked
-    //    arithmetic, because records can borrow one slice many times, so the
-    //    count is not bounded by memory.
+    // 1. It walks the records and writes one offset per record and the mask
+    //    of the records without a list. It runs first, because it counts the
+    //    elements, and the count sizes the buffers of the second pass.
     // 2. It walks the records again and writes the elements of every list end
     //    to end through the writer of the leaf type.
     let lists = move || {
@@ -712,17 +737,7 @@ where
     };
 
     // 1. write the offsets and the mask
-    let mut offsets = Vec::with_capacity(records.len() + 1);
-    offsets.push(0);
-    let mut mask = empty_mask(L::CAN_MISS, records.len());
-    let mut count = 0usize;
-    for list in lists() {
-        push_missing(&mut mask, list.is_none());
-        count = count
-            .checked_add(list.map_or(0, <[_]>::len))
-            .expect("the lists of a batch hold at most `usize::MAX` elements");
-        offsets.push(u64::try_from(count).expect("a `u64` holds every `usize`"));
-    }
+    let (offsets, mask, count) = offsets_of(L::CAN_MISS, records.len(), lists());
 
     // 2. write the elements end to end
     // A record without a list adds no element, so its two offsets are equal.
