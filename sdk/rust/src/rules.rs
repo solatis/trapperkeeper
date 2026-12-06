@@ -13,7 +13,9 @@ use crate::layout::{FieldPlaces, StructValue, write_path};
 
 /// A rule compares two list fields with `==` or `!=`, or searches for a list
 /// field with `in`, which the engine cannot do yet. `left` and `right` lead
-/// from the struct's root to the two fields.
+/// from the struct's root to the two fields. For `==` and `!=`, `left` is the
+/// left operand, and for `in`, `left` is the field searched for and `right`
+/// the field searched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unbindable {
     pub left: Vec<Segment>,
@@ -115,8 +117,10 @@ impl<S: Fields> BoundRules<S> {
     /// # Panics
     ///
     /// Panics when the elements of the batch's lists take more than
-    /// `isize::MAX` bytes, which only records that borrow one slice many times
-    /// reach.
+    /// `isize::MAX` bytes. A copied element takes no more bytes than the
+    /// element it copies, so records that own their lists reach the limit
+    /// only when their lists alone fill half the address space. Records that
+    /// borrow one slice many times reach it sooner.
     #[must_use]
     pub fn evaluate(&self, records: &[S]) -> Outcomes {
         let batch = StructBatch::read(&self.places, records);
