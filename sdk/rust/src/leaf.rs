@@ -157,6 +157,14 @@ fn empty_mask(can_miss: bool, len: usize) -> Option<Vec<u8>> {
     can_miss.then(|| Vec::with_capacity(len))
 }
 
+/// Pushes the mask byte of one value where the values have a mask: 1 for a
+/// missing value and 0 for a present one, as in the engine's byte mask.
+fn push_missing(mask: &mut Option<Vec<u8>>, missing: bool) {
+    if let Some(m) = mask {
+        m.push(u8::from(missing));
+    }
+}
+
 /// Returns the marking of a column whose values a batch wrote with `mask`.
 /// Values without a mask cannot be missing, so each of their rows has a
 /// value.
@@ -508,9 +516,7 @@ where
         len,
         values.map(|v| {
             let leaf = v.leaf();
-            if let Some(m) = &mut mask {
-                m.push(u8::from(leaf.is_none()));
-            }
+            push_missing(&mut mask, leaf.is_none());
             // A missing value gets a zero that the mask hides, so the column
             // has a value in every row.
             let value = leaf.copied().unwrap_or_default();
@@ -573,9 +579,7 @@ where
     let mut pieces = Vec::with_capacity(len);
     pieces.extend(values.map(|v| {
         let text = v.leaf();
-        if let Some(m) = &mut mask {
-            m.push(u8::from(text.is_none()));
-        }
+        push_missing(&mut mask, text.is_none());
         // The mask marks a missing text as no value, and the empty text only
         // fills its row.
         Piece::new(text.map_or("", AsRef::as_ref))
@@ -713,9 +717,7 @@ where
     let mut mask = empty_mask(L::CAN_MISS, records.len());
     let mut count = 0usize;
     for list in lists() {
-        if let Some(m) = &mut mask {
-            m.push(u8::from(list.is_none()));
-        }
+        push_missing(&mut mask, list.is_none());
         count = count
             .checked_add(list.map_or(0, <[_]>::len))
             .expect("the lists of a batch hold at most `usize::MAX` elements");
