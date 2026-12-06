@@ -114,8 +114,9 @@ impl<S: Fields> BoundRules<S> {
     ///
     /// # Panics
     ///
-    /// Panics when the lists of the batch hold more elements than a `usize`
-    /// counts, which only records that borrow one slice many times reach.
+    /// Panics when the elements of the batch's lists take more than
+    /// `isize::MAX` bytes, which only records that borrow one slice many times
+    /// reach.
     #[must_use]
     pub fn evaluate(&self, records: &[S]) -> Outcomes {
         let batch = StructBatch::read(&self.places, records);
